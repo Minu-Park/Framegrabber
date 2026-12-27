@@ -208,18 +208,26 @@ void canonicalNormalSources()
     assert(packedRgb.frame && packedRgb.copyAttempts == 1);
     const auto& rawRgb = sourceOf(*packedRgb.frame).payload;
     assert(vendorIs(rawRgb.layout, FG_RGB10) && standardIs(rawRgb.layout, 0x021E005CU));
+    assert(rawRgb.layout.parts[0].bitOrder == GraphicsSampleBitOrder::LeastSignificantFirst);
+    assert(rawRgb.layout.parts[0].firstBitOffset == 0U);
+    assert(rawRgb.layout.parts[0].source.reportedWidth == 4U);
+    assert(rawRgb.layout.parts[0].rowStartBit(1U) == 120U);
     assert(rawRgb.partBytes[0].data() == packedRgb.originalDestination);
-    assert(std::equal(colors.begin(), colors.end(), rawRgb.partBytes[0].begin()));
+    assert(rawRgb.partBytes[0].size() == colors.size()
+        && std::equal(colors.begin(), colors.end(), rawRgb.partBytes[0].begin()));
     const auto& displayed = *packedRgb.frame->firstImage();
     assert(displayed.payload.packing == GraphicsImagePacking::Packed);
     assert(displayed.payload.pixels.size() == colors.size()
         && std::equal(colors.begin(), colors.end(), displayed.payload.pixels.begin()));
-    // This packed color format has a standard identity but no exact GE alias yet.
-    // The existing presentation has distinct storage and explicit source provenance.
-    assert(displayed.descriptor.sampleAliases.empty());
-    assert(displayed.payload.pixels.data() != packedRgb.originalDestination);
-    assert(displayed.descriptor.derivedFromSources.size() == 1U
-        && displayed.descriptor.derivedFromSources[0].sourceComponentId == "dma-source");
+    // Exact packed RGB10 alias: after the one DMA->original copy above, the displayed image
+    // is a view of that same original storage, with no second copy and no derived presentation.
+    // One alias names dma-source part 0.
+    assert(displayed.payload.pixels.data() == packedRgb.originalDestination);
+    assert(displayed.descriptor.sampleAliases.size() == 1U
+        && displayed.descriptor.sampleAliases[0].sample == GraphicsAliasedSample::ImagePixels
+        && displayed.descriptor.sampleAliases[0].sourceComponentId == "dma-source"
+        && displayed.descriptor.sampleAliases[0].partIndex == 0U);
+    assert(displayed.descriptor.derivedFromSources.empty());
 
     rgb.size = rgb.readableBytes = 24U;
     rgb.stride = 12;
