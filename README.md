@@ -86,7 +86,10 @@ The Playground device plugin is a separate MODULE built by one `playground_add_d
   current acquisition state plus the device's `pIsImplemented`, `pIsLocked` and
   `pIsAvailable` gates as declared in its feature XML. The camera feature tree
   is parsed from the XML the SDK returns and re-read when cameras are
-  rediscovered. Applet writes go through the parameter's SDK type prototype and
+  rediscovered. The SDK's write result determines camera write acceptance; the
+  normal parameter readback shows the actual device value (which may be
+  quantized), while write-only features have no invented readback. Applet
+  writes go through the parameter's SDK type prototype and
   enumerations are written by entry name; a successful applet write or command
   marks a loaded MCF as modified (unknown when its baseline cannot be confirmed).
 - **Panel.** The standard panel shows the Configuration card: the Applet line

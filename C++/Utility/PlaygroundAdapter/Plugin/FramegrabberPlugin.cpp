@@ -8,6 +8,7 @@
 #include "FramegrabberAppletOptions.h"
 #include "FramegrabberCaptureTransaction.h"
 #include "FramegrabberCameraXml.h"
+#include "FramegrabberCameraWrite.h"
 #include "FramegrabberGraphicsFrameAdapter.h"
 #include "FramegrabberSystem.h"
 
@@ -1217,33 +1218,10 @@ private:
                               const playground::ParameterValue& value)
     {
         checkCameraWritable(transport, dmaIndex, declaration);
-        const playground::ParameterType type = cameraParameterType(declaration.tag);
-        CoreValue sdkValue = std::int64_t{0};
-        const auto require = [](const bool condition, const char* message) {
-            if (!condition) throw playground::DeviceError(message, playground::DeviceErrorKind::InvalidValue);
-        };
-        switch (type)
-        {
-        case playground::ParameterType::Integer:
-            require(std::holds_alternative<std::int64_t>(value), "The value is not an integer.");
-            sdkValue = std::get<std::int64_t>(value);
-            break;
-        case playground::ParameterType::Boolean:
-            require(std::holds_alternative<bool>(value), "The value is not a boolean.");
-            sdkValue = std::int64_t(std::get<bool>(value) ? 1 : 0);
-            break;
-        case playground::ParameterType::Real:
-            require(std::holds_alternative<double>(value), "The value is not a number.");
-            sdkValue = std::get<double>(value);
-            break;
-        case playground::ParameterType::Text:
-        case playground::ParameterType::Choice:
-            require(std::holds_alternative<std::string>(value), "The value is not text.");
-            sdkValue = std::get<std::string>(value);
-            break;
-        }
-        if (!m_grabber->setCameraFeature(transport, dmaIndex, declaration.name, sdkValue, true))
-            throw playground::DeviceError("The SDK rejected the camera write.", playground::DeviceErrorKind::Failed);
+        FramegrabberCameraWrite::apply(cameraParameterType(declaration.tag), value,
+            [this, transport, dmaIndex, &declaration](const CoreValue& sdkValue, const bool verifyReadBack) {
+                return m_grabber->setCameraFeature(transport, dmaIndex, declaration.name, sdkValue, verifyReadBack);
+            });
     }
 
     void executeCameraCommand(const Framegrabber::CameraTransport transport, const unsigned dmaIndex,
