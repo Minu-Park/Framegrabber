@@ -1,8 +1,6 @@
 #include "FramegrabberGraphicsFrameAdapter.h"
 #include "FramegrabberImageLayout.h"
 
-#include <GraphicsEngine/frame/GraphicsSourceView.h>
-
 #include <algorithm>
 #include <cstring>
 #include <limits>
