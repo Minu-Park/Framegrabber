@@ -2136,6 +2136,13 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
     // rows end at a byte.
     const std::uint64_t rowBits = static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(pixelBits);
     const auto rowBytes = static_cast<std::size_t>((rowBits + 7U) / 8U);
+    // FG_IMGTRIGGERMODE's documented gated-line modes vary the image height
+    // up to FG_HEIGHT, not the configured line width. Read once at capture setup;
+    // an unavailable mode or unknown storage depth supplies no such layout fact.
+    std::int64_t imageTriggerMode = -1;
+    const bool gatedLineRows = sdkPixelBits > 0 && rowBits % 8U == 0
+        && readIntegerParameter(FG_IMGTRIGGERMODE, imageTriggerMode)
+        && (imageTriggerMode == ASYNC_GATED || imageTriggerMode == ASYNC_GATED_MULTIFRAME);
     if (rowBytes > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
     {
         log("DMA(" + std::to_string(dmaIndex) + ") image row size exceeds the supported stride range.", true);
@@ -2347,7 +2354,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
     {
         channelPtr->thread = std::thread(
             [this, channelPtr, handle, frames, width, height, sdkFormat, pixelFormat, pixelBits,
-             reportedPixelBits, sdkPixelBits, frameBytes,
+             reportedPixelBits, sdkPixelBits, gatedLineRows, frameBytes,
              bufferCount = activeBufferCount, managedMode, usingFixedBuffers, fixedState, fixedHooks]
             {
                 const unsigned int dmaIndex = channelPtr->index;
@@ -2564,6 +2571,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                     payloadInput.configuredWidth = width;
                     payloadInput.frameBytes = frameBytes;
                     payloadInput.sourceFormat = sdkFormat;
+                    payloadInput.gatedLineRows = gatedLineRows;
                     const FramegrabberDetail::PayloadLayout payloadLayout =
                         FramegrabberDetail::resolvePayloadLayout(payloadInput, layoutAnomalies);
                     if (!payloadLayout.hasData)
@@ -2583,6 +2591,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                     const std::size_t payloadBytes = payloadLayout.bytes;
                     const std::size_t payloadStride = payloadLayout.stride;
                     const int imageWidth = payloadLayout.width;
+                    const int imageHeight = payloadLayout.height;
 
                     if (channelPtr->stopRequested.load(std::memory_order_acquire))
                     {
@@ -2616,8 +2625,9 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                         if (payloadInput.transferKnown)
                             descriptor.reportedTransferBytes = payloadInput.transferLength;
                         descriptor.reportedWidth = width;
+                        descriptor.reportedHeight = height;
                         descriptor.width = imageWidth;
-                        descriptor.height = height;
+                        descriptor.height = imageHeight;
                         descriptor.stride = static_cast<int>(payloadStride);
                         descriptor.bitsPerPixel = reportedPixelBits;
                         if (sdkPixelBits > 0) descriptor.reportedPixelBits = sdkPixelBits;
@@ -2753,8 +2763,9 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                         if (payloadInput.transferKnown)
                             descriptor.reportedTransferBytes = payloadInput.transferLength;
                         descriptor.reportedWidth = width;
+                        descriptor.reportedHeight = height;
                         descriptor.width = imageWidth;
-                        descriptor.height = height;
+                        descriptor.height = imageHeight;
                         descriptor.stride = static_cast<int>(payloadStride);
                         descriptor.bitsPerPixel = reportedPixelBits;
                         if (sdkPixelBits > 0) descriptor.reportedPixelBits = sdkPixelBits;
@@ -2956,7 +2967,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                         break;
                     }
                     FramegrabberDetail::copyPayloadRows(
-                        ownedBytes.get(), payloadStride, static_cast<std::size_t>(height), source,
+                        ownedBytes.get(), payloadStride, static_cast<std::size_t>(imageHeight), source,
                         payloadStride, payloadLayout.readable);
                     countAnomalies(layoutAnomalies);
 
@@ -2982,7 +2993,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                     image.storage = std::move(ownedBytes);
                     image.size = payloadBytes;
                     image.width = imageWidth;
-                    image.height = height;
+                    image.height = imageHeight;
                     image.stride = static_cast<int>(payloadStride);
                     image.bitsPerPixel = pixelBits;
                     image.fgFormat = sdkFormat;

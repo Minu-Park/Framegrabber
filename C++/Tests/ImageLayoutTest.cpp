@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -40,10 +41,51 @@ PayloadInput input(const std::size_t transfer, const int height, const int bits,
     return value;
 }
 
+void normalGatedLineLayouts()
+{
+    // The very same payload length can be four narrow rows or two full-width lines.
+    auto capture = input(8, 4, 8, 4, 16);
+    FrameAnomalies ordinary;
+    const auto narrow = resolvePayloadLayout(capture, ordinary);
+    expect(narrow.hasData && narrow.width == 2 && narrow.height == 4
+               && narrow.stride == 2 && narrow.bytes == 8 && narrow.readable == 8,
+           "without a known gated mode, preserve the established narrowed ROI layout");
+    expect(ordinary.countOf(FrameAnomalyReason::GeometryNarrowed) == 1,
+           "the existing narrower ROI still records its fit");
+
+    capture.gatedLineRows = true;
+    FrameAnomalies gated;
+    const auto early = resolvePayloadLayout(capture, gated);
+    expect(early.hasData && early.width == 4 && early.height == 2
+               && early.stride == 4 && early.bytes == 8 && early.readable == 8,
+           "gated short transfer preserves configured-width lines and actual height");
+    expect(gated.total() == 0, "complete gated lines need no geometry fit or zero fill");
+
+    // No dependence on whether the length is also divisible by configured height.
+    capture = input(12, 5, 8, 6, 30);
+    capture.gatedLineRows = true;
+    FrameAnomalies otherHeight;
+    const auto twoLines = resolvePayloadLayout(capture, otherHeight);
+    expect(twoLines.hasData && twoLines.width == 6 && twoLines.height == 2
+               && twoLines.stride == 6 && twoLines.bytes == 12 && twoLines.readable == 12,
+           "the actual gated line count is independent of divisibility by configured height");
+    expect(otherHeight.total() == 0, "a normal short gated frame carries no fit anomaly");
+
+    capture.transferLength = 30;
+    FrameAnomalies complete;
+    const auto full = resolvePayloadLayout(capture, complete);
+    expect(full.hasData && full.width == 6 && full.height == 5 && full.stride == 6
+               && full.bytes == 30 && full.readable == 30 && complete.total() == 0,
+           "a full gated frame keeps its complete configured geometry");
 }
 
-int main()
+}
+
+int main(int argc, char** argv)
 {
+    normalGatedLineLayouts();
+    if (argc == 2 && std::string_view(argv[1]) == "--line-gated-layout")
+        return failures != 0 ? 1 : 0;
     {
         FrameAnomalies anomalies;
         const auto layout = resolvePayloadLayout(input(8, 2, 8, 4, 8), anomalies);

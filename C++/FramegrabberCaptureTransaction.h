@@ -27,7 +27,8 @@ namespace FramegrabberDetail
  * `size`, `width`, `height` and `stride` describe the planned presentation layout.
  * `readableBytes` is the addressable source extent used by the copy gate, not the size of
  * the planned layout. `reportedTransferBytes` is present only when the SDK provided the
- * transfer length; `reportedWidth` keeps FG_WIDTH even when the presentation was narrowed.
+ * transfer length; `reportedWidth` and `reportedHeight` keep configured FG_WIDTH/FG_HEIGHT
+ * even when a narrower layout or a gated-line transfer changes the delivered extent.
  * `bitsPerPixel` is the resolved source depth; `reportedPixelBits` keeps the actual
  * SDK response separate from the nominal format fallback.
  */
@@ -49,6 +50,7 @@ struct CaptureFrameDescriptor
     std::size_t readableBytes = 0U;
     std::optional<std::size_t> reportedTransferBytes;
     int reportedWidth = 0;
+    int reportedHeight = 0;
     std::optional<int> reportedPixelBits;
 };
 
