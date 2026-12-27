@@ -164,6 +164,7 @@ if(FRAMEGRABBER_BUILD_PLAYGROUND_PLUGIN)
         Utility/PlaygroundAdapter/FramegrabberGraphicsFrameAdapter.cpp
         Utility/PlaygroundAdapter/Plugin/FramegrabberAppletOptions.h
         Utility/PlaygroundAdapter/Plugin/FramegrabberCameraXml.h
+        Utility/PlaygroundAdapter/Plugin/FramegrabberCameraWrite.h
         Utility/PlaygroundAdapter/Plugin/FramegrabberCameraXml.cpp
     )
     set_target_properties(FramegrabberGraphicsAdapter PROPERTIES

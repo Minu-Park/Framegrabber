@@ -1,7 +1,10 @@
 #include "FramegrabberCameraXml.h"
+#include "FramegrabberCameraWrite.h"
 
 #include <cassert>
+#include <cstdio>
 #include <string>
+#include <string_view>
 #include <tuple>
 
 namespace
@@ -72,10 +75,82 @@ const char* const kCameraXml = R"XML(<?xml version="1.0" encoding="UTF-8"?>
 </RegisterDescription>
 )XML";
 
+// Exercise the exact Playground-facing write policy with ordinary accepting
+// synthetic camera setters, without invoking the vendor SDK or inventing a readback.
+bool cameraWriteAcceptance()
+{
+    using playground::DeviceError;
+    using playground::DeviceErrorKind;
+    using playground::ParameterType;
+    using CoreValue = Framegrabber::ParameterValue;
+
+    int calls = 0;
+    int strictReads = 0;
+    double actualExposure = 100.0;
+    bool acceptedExposure = false;
+    try
+    {
+        FramegrabberCameraWrite::apply(ParameterType::Real, playground::ParameterValue{104.0},
+            [&](const CoreValue& requested, bool verify) {
+                ++calls;
+                assert(std::get<double>(requested) == 104.0);
+                actualExposure = 105.0; // The camera accepts and quantizes the requested exposure.
+                if (verify) ++strictReads;
+                return !verify || actualExposure == std::get<double>(requested);
+            });
+        acceptedExposure = true;
+    }
+    catch (const DeviceError&)
+    {
+        // A rejected accepted write is a normal functional test failure, not a crash.
+    }
+
+    // A valid write-only feature accepts the write but supplies no readable value.
+    bool wroteGain = false;
+    bool acceptedGain = false;
+    try
+    {
+        FramegrabberCameraWrite::apply(ParameterType::Integer, playground::ParameterValue{std::int64_t{7}},
+            [&](const CoreValue& requested, bool verify) {
+                ++calls;
+                wroteGain = std::get<std::int64_t>(requested) == 7;
+                if (verify) ++strictReads;
+                return wroteGain && !verify;
+            });
+        acceptedGain = true;
+    }
+    catch (const DeviceError&) {}
+
+    // A genuine SDK write refusal remains an error; there is no retry or optimistic success.
+    bool rejected = false;
+    try
+    {
+        FramegrabberCameraWrite::apply(ParameterType::Real, playground::ParameterValue{120.0},
+            [&](const CoreValue&, bool verify) {
+                ++calls;
+                if (verify) ++strictReads;
+                return false;
+            });
+    }
+    catch (const DeviceError& error)
+    {
+        rejected = error.kind() == DeviceErrorKind::Failed;
+    }
+    const bool passed = acceptedExposure && acceptedGain && wroteGain && rejected
+        && calls == 3 && strictReads == 0 && actualExposure == 105.0;
+    if (!passed)
+        std::fprintf(stderr, "camera writes: exposure accepted=%d, write-only accepted=%d, strict reads=%d, refusal=%d, calls=%d\n",
+                     static_cast<int>(acceptedExposure), static_cast<int>(acceptedGain),
+                     strictReads, static_cast<int>(rejected), calls);
+    return passed;
+}
+
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    if (!cameraWriteAcceptance()) return 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--camera-write-acceptance") return 0;
     const auto declarations = FramegrabberCameraXml::parseDeclarations(kCameraXml);
     assert(declarations.size() == 6U);
     assert(declarations.front().name == "Width");

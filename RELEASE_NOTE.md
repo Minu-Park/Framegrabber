@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Report accepted camera feature writes as successful even when the device quantizes the actual value or the feature is write-only; show the observed value when readable and preserve genuine SDK write errors.
+
 - Keep the full row width and actual delivered line count when a documented gated line-scan capture ends early; preserve the configured dimensions in the original source metadata.
 
 - Preserve the original DMA format identity, exact readable bytes and row layout in the canonical SDK frame. Use read-only typed views when the byte layout matches, retain separate derived samples when conversion is needed, and keep unlabelled raw data without inventing an image format.
