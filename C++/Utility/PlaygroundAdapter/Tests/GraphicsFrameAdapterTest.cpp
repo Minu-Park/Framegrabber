@@ -90,6 +90,7 @@ FramegrabberDetail::CaptureFrameDescriptor mono8Descriptor(const std::size_t siz
     descriptor.size = size;
     descriptor.readableBytes = size;
     descriptor.reportedWidth = width;
+    descriptor.reportedHeight = height;
     descriptor.width = width;
     descriptor.height = height;
     descriptor.stride = stride;
@@ -141,6 +142,79 @@ private:
     std::shared_ptr<Alloc> m_alloc;
     std::shared_ptr<graphics_frame_detail::GraphicsFrameContentPool> m_pool = graphics_frame_detail::GraphicsFrameContentPool::create(4U);
 };
+
+/** Same ordered bytes, two normal layout interpretations, through the actual adapter. */
+void normalGatedLineSources()
+{
+    using FramegrabberGraphicsFrameAdapter::buildFixedFrame;
+    const std::vector<std::uint8_t> samples{1U, 2U, 3U, 4U, 11U, 12U, 13U, 14U};
+    for (const bool gated : {false, true})
+    {
+        FramegrabberDetail::PayloadInput input;
+        input.transferKnown = true;
+        input.transferLength = samples.size();
+        input.height = 4;
+        input.pixelBits = 8;
+        input.configuredWidth = 4;
+        input.frameBytes = 16U;
+        input.sourceFormat = FG_GRAY;
+        input.gatedLineRows = gated;
+        FramegrabberDetail::FrameAnomalies layoutAnomalies;
+        const auto layout = FramegrabberDetail::resolvePayloadLayout(input, layoutAnomalies);
+        const int expectedWidth = gated ? 4 : 2;
+        const int expectedHeight = gated ? 2 : 4;
+        assert(layout.hasData && layout.width == expectedWidth && layout.height == expectedHeight
+            && layout.stride == static_cast<std::size_t>(expectedWidth)
+            && layout.bytes == samples.size() && layout.readable == samples.size());
+        assert(layoutAnomalies.total() == (gated ? 0U : 1U));
+
+        auto descriptor = mono8Descriptor(layout.bytes, layout.width, layout.height,
+                                         static_cast<int>(layout.stride));
+        descriptor.readableBytes = layout.readable;
+        descriptor.reportedTransferBytes = input.transferLength;
+        descriptor.reportedWidth = input.configuredWidth;
+        descriptor.reportedHeight = input.height;
+        const auto check = [&](const GraphicsFrame& frame, const std::uint8_t* originalAddress) {
+            assert(frame.sourceComponents().size() == 1U);
+            const auto& original = frame.firstSourceComponent()->payload;
+            const auto& part = original.layout.parts[0];
+            assert(original.layout.extent && original.layout.extent->width == static_cast<std::uint64_t>(expectedWidth)
+                && original.layout.extent->height == static_cast<std::uint64_t>(expectedHeight));
+            assert(part.extent && part.extent->width == static_cast<std::uint64_t>(expectedWidth)
+                && part.extent->height == static_cast<std::uint64_t>(expectedHeight));
+            assert(part.source.reportedWidth == 4U && part.source.reportedHeight == 4U);
+            assert(part.rowStartBit(1U) == static_cast<std::uint64_t>(expectedWidth) * 8U);
+            assert(original.partBytes[0].data() == originalAddress
+                && original.partBytes[0].size() == samples.size()
+                && std::equal(samples.begin(), samples.end(), original.partBytes[0].begin()));
+            const auto* image = frame.firstImage();
+            assert(image && image->payload.width == expectedWidth && image->payload.height == expectedHeight
+                && image->payload.stride == expectedWidth);
+            assert(image->payload.pixels.data() == originalAddress
+                && image->payload.pixels.size() == samples.size());
+            assert(image->descriptor.sampleAliases.size() == 1U
+                && image->descriptor.sampleAliases[0].sourceComponentId == "dma-source"
+                && image->descriptor.sampleAliases[0].partIndex == 0U
+                && image->descriptor.derivedFromSources.empty());
+        };
+        const auto copied = build(descriptor, samples);
+        assert(copied.outcome == BuildOutcome::Built && copied.frame && copied.copyAttempts == 1);
+        check(*copied.frame, copied.originalDestination);
+
+        // Fixed DMA backing is still allocated for the configured maximum. Only the
+        // reported live bytes take part in the frame; unwritten tail stays untouched.
+        FixedTestSource fixed(input.frameBytes);
+        std::copy(samples.begin(), samples.end(), fixed.data());
+        GraphicsFrameBuilder builder(fixed);
+        assert(buildFixedFrame(builder, descriptor, fixed.data(), fixed.size(), layout.readable)
+            == BuildOutcome::Built);
+        const auto result = builder.publish();
+        assert(result);
+        check(result.value(), fixed.data());
+        assert(std::all_of(fixed.data() + samples.size(), fixed.data() + fixed.size(),
+                           [](std::uint8_t b) { return b == 0xEEU; }));
+    }
+}
 
 /** Proof of the actual normal DMA transaction and fixed source, without hardware or fabricated SDK values. */
 void canonicalNormalSources()
@@ -270,6 +344,8 @@ void canonicalNormalSources()
 
 int main(int argc, char** argv)
 {
+    normalGatedLineSources();
+    if (argc == 2 && std::string(argv[1]) == "--line-gated-layout") return 0;
     canonicalNormalSources();
     if (argc == 2 && std::string(argv[1]) == "--canonical") return 0;
     {

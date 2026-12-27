@@ -24,6 +24,8 @@ struct PayloadInput
     /** Bytes of the image behind this frame: the bytes of a row of the configured width * height. */
     std::size_t frameBytes = 0;
     std::int64_t sourceFormat = 0;
+    /** A documented variable-height image trigger mode and a known whole-byte row layout. */
+    bool gatedLineRows = false;
 };
 
 /**
@@ -31,6 +33,8 @@ struct PayloadInput
  *
  * `bytes` is the size of the planned image (`stride * height`), `readable` the number of those
  * bytes the SDK buffer actually holds. The rest is zero-filled by copyPayloadRows().
+ * For a known gated-line transfer consisting of complete declared-width rows, height is
+ * the number of rows actually delivered, not the configured maximum.
  */
 struct PayloadLayout
 {
@@ -38,6 +42,7 @@ struct PayloadLayout
     std::size_t readable = 0;
     std::size_t stride = 0;
     int width = 0;
+    int height = 0;
     /** False only when the device delivered zero bytes or the geometry is unusable. */
     bool hasData = false;
 };
@@ -45,7 +50,10 @@ struct PayloadLayout
 /**
  * @brief Fits the delivered transfer into a valid layout and records every fit in @p anomalies.
  *
- * A transfer that is a whole number of rows is published at its delivered stride, narrowing the
+ * With documented gated-line capture and a short transfer of complete declared-width rows,
+ * retain the declared stride and width and publish the delivered line count. Otherwise
+ * the established fitting path keeps its behavior: a transfer divisible by the configured height
+ * is published at its delivered stride, narrowing the
  * width when the rows are padded or the ROI is narrower than configured. Any other transfer
  * (partial row, row below one pixel, unreadable length) is planned at the declared geometry: the
  * bytes that exist are kept and the rest is zero-filled. A transfer larger than the DMA buffer is
@@ -96,6 +104,22 @@ inline PayloadLayout resolvePayloadLayout(const PayloadInput& input, FrameAnomal
     else
     {
         readable = input.transferLength;
+    }
+
+    layout.height = input.height;
+    // Only a successful read of the documented variable-height mode establishes this
+    // interpretation. Byte length alone cannot distinguish fewer full-width lines
+    // from a narrower ROI having the configured height.
+    if (input.gatedLineRows && input.transferKnown && readable < input.frameBytes
+        && input.frameBytes % height == 0 && readable % declaredStride == 0)
+    {
+        layout.stride = declaredStride;
+        layout.bytes = readable;
+        layout.width = input.configuredWidth;
+        layout.height = static_cast<int>(readable / declaredStride);
+        layout.readable = readable;
+        layout.hasData = true;
+        return layout;
     }
 
     const std::size_t wholeRowStride = readable % height == 0 ? readable / height : 0;

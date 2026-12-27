@@ -190,7 +190,7 @@ struct StandardPhysicalLayout
     layout.parts.resize(1U);
     auto& part = layout.parts.front();
     if (descriptor.reportedWidth > 0) part.source.reportedWidth = static_cast<std::uint64_t>(descriptor.reportedWidth);
-    if (descriptor.height > 0) part.source.reportedHeight = static_cast<std::uint64_t>(descriptor.height);
+    if (descriptor.reportedHeight > 0) part.source.reportedHeight = static_cast<std::uint64_t>(descriptor.reportedHeight);
     const auto known = standardPhysicalLayout(descriptor);
     if (known)
     {

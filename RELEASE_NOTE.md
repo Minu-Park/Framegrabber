@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Keep the full row width and actual delivered line count when a documented gated line-scan capture ends early; preserve the configured dimensions in the original source metadata.
+
 - Preserve the original DMA format identity, exact readable bytes and row layout in the canonical SDK frame. Use read-only typed views when the byte layout matches, retain separate derived samples when conversion is needed, and keep unlabelled raw data without inventing an image format.
 
 - Offer every loadable applet instead of stopping at 64. The catalog ends at the SDK applet iterator's count and every entry becomes an option the catalog lookup resolves back to it (its name when that name is unambiguous case-insensitively, else its exact path, so a name another applet also answers to by case, file or stem is never offered), so an applet beyond the 64th loads when its value is given explicitly. The host's argument-required prompt still lists at most 64 options.
