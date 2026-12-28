@@ -37,6 +37,44 @@ Every fit is recorded in a fixed-capacity per-frame anomaly record (`Framegrabbe
 
 The Playground device plugin is a separate MODULE built by one `playground_add_device_plugin()` call against the installed Plugin SDK. The plugin source includes only `<Playground/DevicePlugin.h>` and the module's own headers. Package identity (id `framegrabber`, name `Frame Grabber`, version from the project) is declared in that call; the staged vendor runtime (`runtime/bin`, `runtime/lib`, `runtime/dll`) is the curated payload of `Utility/PlaygroundAdapter/Package/RuntimeStaging.cmake`. The same call declares the subtitle and the vendor environment (`BASLER_FG_SDK_DIR=runtime`, `BASLER_FGSDK_LOGGING_CONFIG=runtime/bin/BaslerFgSdkLogging.properties`), which Playground sets before the plugin loads; `bin` and `lib` are passed as separate runtime directories so each becomes a library directory of the package.
 
+### DMA output format and original identity
+
+`FG_FORMAT` identifies the applet's **DMA output**, not the camera's input
+`FG_PIXELFORMAT`. An applet can convert color or shift bit depth before
+transfer, so the retained original is the readable DMA data rather than
+necessarily the sensor-native encoding. Check the actual board/applet's
+output table: for example, the
+[CXP-12 Interface Card 2C area applet](https://docs.baslerweb.com/pdf/cxp12-ic-2c/Acq_SingleCXP12Area_fglib.pdf#page=101)
+and
+[imaFlex CXP-12 Penta line applet](https://ja.docs.baslerweb.com/frame-grabbers/pdf/if-cxp12-p/Acq_PentaCXP12Line_fglib.pdf#page=117)
+list different output formats. A constant in
+[the SDK's `fg_define.h`](https://docs.baslerweb.com/frame-grabbers/sdk/fg__define_8h)
+does not establish availability on every board or applet.
+
+The original descriptor retains the reported vendor code. The adapter
+records `standardLayoutFormat` only for a known physical layout with
+matching SDK-reported bits per pixel; GraphicsEngine then determines
+whether an exact typed view applies. In particular:
+
+- Packed three-component 14-bit RGB/BGR output has 42 bits per pixel,
+  not three 16-bit words. Do not infer a 48-bit PFNC layout from its
+  component depth. The current RGB14 word mapping requires reported
+  48-bit storage; the packed 42-bit layout has no standard alias here.
+- The SDK specifies four 8-bit components for `FG_COL32`, but its generic
+  definition does not specify their order or alpha semantics.
+  `FG_RGBX*` identifies an additional fourth component, not necessarily
+  alpha. The existing legacy typed display mappings do not establish
+  an exact standard layout for these vendor formats.
+- `FG_YUV422_8` (0x4208) and `FG_YCBCR422_8` (0x0721) are distinct
+  vendor codes. The applet table labels the former YCbCr422_8, but a
+  designation alone does not establish byte order, color matrix or range.
+  The existing derived display interpretations retain the original
+  identity and are not asserted as exact standard aliases.
+
+Exact source-view eligibility is distinct from a derived display,
+whole-frame direct delivery and physical color/precision verification
+on the intended board and camera.
+
 ### Playground session contract
 
 - **Devices.** Search reports one device per board (stable id from the board
