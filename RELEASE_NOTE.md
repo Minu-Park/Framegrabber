@@ -1,16 +1,16 @@
 ## Unreleased
 
+- Deliver the original DMA samples and let the image refer to them. The original format identity, exact readable bytes and row layout stay as before, but no converted copy exists any more. Formats without a standard layout declare where their samples lie, such as the 42-bit color format and `FG_COL32`. Samples that did not arrive are invalid instead of zero, and pixels that have no room at the end of a row are not shown.
+
 - Report accepted camera feature writes as successful even when the device quantizes the actual value or the feature is write-only; show the observed value when readable and preserve genuine SDK write errors.
 
 - Keep the full row width and actual delivered line count when a documented gated line-scan capture ends early; preserve the configured dimensions in the original source metadata.
-
-- Preserve the original DMA format identity, exact readable bytes and row layout in the canonical SDK frame. Use read-only typed views when the byte layout matches, retain separate derived samples when conversion is needed, and keep unlabelled raw data without inventing an image format.
 
 - Offer every loadable applet instead of stopping at 64. The catalog ends at the SDK applet iterator's count and every entry becomes an option the catalog lookup resolves back to it (its name when that name is unambiguous case-insensitively, else its exact path, so a name another applet also answers to by case, file or stem is never offered), so an applet beyond the 64th loads when its value is given explicitly. The host's argument-required prompt still lists at most 64 options.
 
 - Fill the capture facts of copied and fixed-buffer frames through one shared path, so both carry the same time, camera, image tag and sequence metadata.
 
-- Let the frame grabber write images straight into Playground's frame memory, so an image that needs no conversion is not copied any more. The frames arrive in order, and a buffer is not written again while its frame is in use.
+- Let the frame grabber write images straight into Playground's frame memory, so an image is not copied any more. The frames arrive in order, and a buffer is not written again while its frame is in use.
 
 - Give each frame the number of the frame grabber instead of a number counted by Playground.
 
