@@ -1,103 +1,155 @@
 #include "FramegrabberGraphicsFrameAdapter.h"
-#include "FramegrabberImageLayout.h"
 
 #include <algorithm>
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <utility>
 
 namespace
 {
-[[nodiscard]] GraphicsImagePixelFormat graphicsPixelFormat(
-    const Framegrabber::PixelFormat format) noexcept
+using Role = GraphicsChannelRole;
+
+/** The samples of a DMA format in the order in which they lie in the buffer. */
+struct NominalFormat
 {
-#define MAP_PIXEL_FORMAT(name) \
-    case Framegrabber::PixelFormat::name: return GraphicsImagePixelFormat::name
+    /** One letter for each sample of a group of pixels: M mono, F color filter, R, G, B, A, X unused, Y, U and V. */
+    const char* samples = nullptr;
+    int bits = 0;
+    /** Pixels of a group. */
+    int pixels = 1;
+    /** Colors of a two by two color filter, row by row. */
+    const char* mosaic = nullptr;
+
+    [[nodiscard]] int samplesPerGroup() const noexcept { return static_cast<int>(std::strlen(samples)); }
+};
+
+/** The arrangement that the applet tables give a format. It is not the claim of a standard format; see the README. */
+[[nodiscard]] std::optional<NominalFormat> nominalFormat(const Framegrabber::PixelFormat format) noexcept
+{
+    using Format = Framegrabber::PixelFormat;
     switch (format)
     {
-    MAP_PIXEL_FORMAT(Unknown);
-    MAP_PIXEL_FORMAT(Mono8);
-    MAP_PIXEL_FORMAT(Mono10);
-    MAP_PIXEL_FORMAT(Mono12);
-    MAP_PIXEL_FORMAT(Mono14);
-    MAP_PIXEL_FORMAT(Mono16);
-    MAP_PIXEL_FORMAT(Mono32);
-    MAP_PIXEL_FORMAT(Binary);
-    MAP_PIXEL_FORMAT(RGB24);
-    MAP_PIXEL_FORMAT(BGR24);
-    MAP_PIXEL_FORMAT(YCbCr422_8);
-    MAP_PIXEL_FORMAT(YCbCr422_8_CbYCrY);
-    MAP_PIXEL_FORMAT(RGBA32);
-    MAP_PIXEL_FORMAT(RGB48);
-    MAP_PIXEL_FORMAT(BGR48);
-    MAP_PIXEL_FORMAT(RGB10);
-    MAP_PIXEL_FORMAT(RGB12);
-    MAP_PIXEL_FORMAT(RGB14);
-    MAP_PIXEL_FORMAT(BGR10);
-    MAP_PIXEL_FORMAT(BGR12);
-    MAP_PIXEL_FORMAT(BGR14);
-    MAP_PIXEL_FORMAT(RGBA10);
-    MAP_PIXEL_FORMAT(RGBA12);
-    MAP_PIXEL_FORMAT(RGBA14);
-    MAP_PIXEL_FORMAT(RGBA64);
-    MAP_PIXEL_FORMAT(BGRA32);
-    MAP_PIXEL_FORMAT(BGRA10);
-    MAP_PIXEL_FORMAT(BGRA12);
-    MAP_PIXEL_FORMAT(BGRA14);
-    MAP_PIXEL_FORMAT(BGRA64);
-    MAP_PIXEL_FORMAT(RGBX32);
-    MAP_PIXEL_FORMAT(RGBX10);
-    MAP_PIXEL_FORMAT(RGBX12);
-    MAP_PIXEL_FORMAT(RGBX14);
-    MAP_PIXEL_FORMAT(RGBX64);
-    MAP_PIXEL_FORMAT(BayerGR8);
-    MAP_PIXEL_FORMAT(BayerGR10);
-    MAP_PIXEL_FORMAT(BayerGR12);
-    MAP_PIXEL_FORMAT(BayerGR14);
-    MAP_PIXEL_FORMAT(BayerGR16);
-    MAP_PIXEL_FORMAT(BayerRG8);
-    MAP_PIXEL_FORMAT(BayerRG10);
-    MAP_PIXEL_FORMAT(BayerRG12);
-    MAP_PIXEL_FORMAT(BayerRG14);
-    MAP_PIXEL_FORMAT(BayerRG16);
-    MAP_PIXEL_FORMAT(BayerGB8);
-    MAP_PIXEL_FORMAT(BayerGB10);
-    MAP_PIXEL_FORMAT(BayerGB12);
-    MAP_PIXEL_FORMAT(BayerGB14);
-    MAP_PIXEL_FORMAT(BayerGB16);
-    MAP_PIXEL_FORMAT(BayerBG8);
-    MAP_PIXEL_FORMAT(BayerBG10);
-    MAP_PIXEL_FORMAT(BayerBG12);
-    MAP_PIXEL_FORMAT(BayerBG14);
-    MAP_PIXEL_FORMAT(BayerBG16);
-    MAP_PIXEL_FORMAT(BiColorRGBG8);
-    MAP_PIXEL_FORMAT(BiColorRGBG10);
-    MAP_PIXEL_FORMAT(BiColorRGBG12);
-    MAP_PIXEL_FORMAT(BiColorGRGB8);
-    MAP_PIXEL_FORMAT(BiColorGRGB10);
-    MAP_PIXEL_FORMAT(BiColorGRGB12);
-    MAP_PIXEL_FORMAT(BiColorBGRG8);
-    MAP_PIXEL_FORMAT(BiColorBGRG10);
-    MAP_PIXEL_FORMAT(BiColorBGRG12);
-    MAP_PIXEL_FORMAT(BiColorGBGR8);
-    MAP_PIXEL_FORMAT(BiColorGBGR10);
-    MAP_PIXEL_FORMAT(BiColorGBGR12);
-    MAP_PIXEL_FORMAT(Raw);
-    MAP_PIXEL_FORMAT(Jpeg);
+    case Format::Binary: return NominalFormat{"M", 1};
+    case Format::Mono8: return NominalFormat{"M", 8};
+    case Format::Mono10: return NominalFormat{"M", 10};
+    case Format::Mono12: return NominalFormat{"M", 12};
+    case Format::Mono14: return NominalFormat{"M", 14};
+    case Format::Mono16: return NominalFormat{"M", 16};
+    case Format::Mono32: return NominalFormat{"M", 32};
+    case Format::RGB24: return NominalFormat{"RGB", 8};
+    case Format::RGB10: return NominalFormat{"RGB", 10};
+    case Format::RGB12: return NominalFormat{"RGB", 12};
+    case Format::RGB14: return NominalFormat{"RGB", 14};
+    case Format::RGB48: return NominalFormat{"RGB", 16};
+    case Format::BGR24: return NominalFormat{"BGR", 8};
+    case Format::BGR10: return NominalFormat{"BGR", 10};
+    case Format::BGR12: return NominalFormat{"BGR", 12};
+    case Format::BGR14: return NominalFormat{"BGR", 14};
+    case Format::BGR48: return NominalFormat{"BGR", 16};
+    case Format::RGBA32: return NominalFormat{"RGBA", 8};
+    case Format::RGBA10: return NominalFormat{"RGBA", 10};
+    case Format::RGBA12: return NominalFormat{"RGBA", 12};
+    case Format::RGBA14: return NominalFormat{"RGBA", 14};
+    case Format::RGBA64: return NominalFormat{"RGBA", 16};
+    case Format::BGRA32: return NominalFormat{"BGRA", 8};
+    case Format::BGRA10: return NominalFormat{"BGRA", 10};
+    case Format::BGRA12: return NominalFormat{"BGRA", 12};
+    case Format::BGRA14: return NominalFormat{"BGRA", 14};
+    case Format::BGRA64: return NominalFormat{"BGRA", 16};
+    case Format::RGBX32: return NominalFormat{"RGBX", 8};
+    case Format::RGBX10: return NominalFormat{"RGBX", 10};
+    case Format::RGBX12: return NominalFormat{"RGBX", 12};
+    case Format::RGBX14: return NominalFormat{"RGBX", 14};
+    case Format::RGBX64: return NominalFormat{"RGBX", 16};
+    case Format::YCbCr422_8: return NominalFormat{"YUYV", 8, 2};
+    case Format::YCbCr422_8_CbYCrY: return NominalFormat{"UYVY", 8, 2};
+#define BAYER(pattern, colors) \
+    case Format::Bayer##pattern##8: return NominalFormat{"F", 8, 1, colors}; \
+    case Format::Bayer##pattern##10: return NominalFormat{"F", 10, 1, colors}; \
+    case Format::Bayer##pattern##12: return NominalFormat{"F", 12, 1, colors}; \
+    case Format::Bayer##pattern##14: return NominalFormat{"F", 14, 1, colors}; \
+    case Format::Bayer##pattern##16: return NominalFormat{"F", 16, 1, colors};
+    BAYER(GR, "GRBG")
+    BAYER(RG, "RGGB")
+    BAYER(GB, "GBRG")
+    BAYER(BG, "BGGR")
+#undef BAYER
+#define BICOLOR(order) \
+    case Format::BiColor##order##8: return NominalFormat{#order, 8, 2}; \
+    case Format::BiColor##order##10: return NominalFormat{#order, 10, 2}; \
+    case Format::BiColor##order##12: return NominalFormat{#order, 12, 2};
+    BICOLOR(RGBG)
+    BICOLOR(GRGB)
+    BICOLOR(BGRG)
+    BICOLOR(GBGR)
+#undef BICOLOR
+    case Format::Unknown:
+    case Format::Raw:
+    case Format::Jpeg: break;
     }
-#undef MAP_PIXEL_FORMAT
-    return GraphicsImagePixelFormat::Unknown;
+    return std::nullopt;
 }
 
-[[nodiscard]] bool hasLayout(const GraphicsImagePixelFormat format) noexcept
+[[nodiscard]] Role roleOf(const char sample) noexcept
 {
-    return GraphicsImageValidation::packedBitsPerPixel(format) != 0;
+    switch (sample)
+    {
+    case 'M': return Role::Mono;
+    case 'F': return Role::Mosaic;
+    case 'R': return Role::Red;
+    case 'G': return Role::Green;
+    case 'B': return Role::Blue;
+    case 'A': return Role::Alpha;
+    case 'Y': return Role::Luma;
+    case 'U': return Role::ChromaBlue;
+    case 'V': return Role::ChromaRed;
+    default: return Role::Unknown;
+    }
 }
 
-[[nodiscard]] std::size_t minimumRowBytes(const GraphicsImagePixelFormat format, const int width,
-                                         const GraphicsImagePacking packing) noexcept
+/**
+ * Bits from one sample to the next, or 0 if @p pixelBits contradicts the format. Samples follow each other without
+ * gaps, or each lies in the low bits of a 16-bit word.
+ */
+[[nodiscard]] int sampleStep(const NominalFormat& format, const int pixelBits) noexcept
 {
-    return GraphicsImageValidation::minimumRowBytes(format, packing, width);
+    const int perPixel = format.samplesPerGroup() / format.pixels;
+    if (pixelBits <= 0 || pixelBits == perPixel * format.bits) return format.bits;
+    if (format.bits > 8 && format.bits < 16 && pixelBits == perPixel * 16) return 16;
+    // The applet states the significant bits of a 16-bit gray value.
+    if (format.bits == 16 && perPixel == 1 && format.pixels == 1 && !format.mosaic && pixelBits > 8 && pixelBits < 16)
+        return 16;
+    return 0;
+}
+
+/** Channels of the samples of @p format, each @p step bits after the previous one. */
+void declareChannels(GraphicsSampleComponentLayout& layout, const NominalFormat& format, const int step, const int stride)
+{
+    const int count = format.samplesPerGroup();
+    for (int first = 0; first < count; ++first)
+    {
+        const char sample = format.samples[first];
+        if (sample == 'X' || std::strchr(format.samples, sample) != format.samples + first) continue;
+        // Every sample that occurs again does so at equal distances.
+        const auto occurrences = static_cast<int>(std::count(format.samples, format.samples + count, sample));
+        GraphicsChannel channel;
+        channel.role = roleOf(sample);
+        channel.type = GraphicsSampleType::Unsigned;
+        channel.bits = static_cast<std::uint8_t>(format.bits);
+        channel.columnsPerSample = static_cast<std::uint32_t>(format.pixels / occurrences);
+        GraphicsSamplePosition position;
+        position.firstBit = static_cast<std::uint64_t>(first) * static_cast<std::uint64_t>(step);
+        position.groupStepBits = static_cast<std::uint64_t>(count / occurrences) * static_cast<std::uint64_t>(step);
+        position.rowStepBits = static_cast<std::int64_t>(stride) * 8;
+        position.wordBits = static_cast<std::uint8_t>(step == 16 || step == 32 ? step : 8);
+        channel.position = position;
+        layout.channels.push_back(std::move(channel));
+    }
+    if (!format.mosaic) return;
+    GraphicsMosaicPattern mosaic{2U, 2U, {}};
+    for (const char* color = format.mosaic; *color != '\0'; ++color) mosaic.colors.push_back(roleOf(*color));
+    layout.mosaic = std::move(mosaic);
 }
 
 /** Basler FG_FORMAT is a vendor code, not a PFNC identifier. Only equate storage that is documented
@@ -173,15 +225,28 @@ struct StandardPhysicalLayout
     return layout;
 }
 
-[[nodiscard]] bool knownRaster(const GraphicsImagePixelFormat format) noexcept
+void noteAnomaly(
+    FramegrabberDetail::FrameAnomalies* const anomalies,
+    const FramegrabberDetail::FrameAnomalyReason reason,
+    const FramegrabberDetail::CaptureFrameDescriptor& descriptor) noexcept
 {
-    return format != GraphicsImagePixelFormat::Unknown && format != GraphicsImagePixelFormat::Raw
-        && format != GraphicsImagePixelFormat::Jpeg && hasLayout(format);
+    if (!anomalies) return;
+    FramegrabberDetail::FrameAnomalyEvidence evidence;
+    evidence.reason = reason;
+    evidence.width = descriptor.width > 0 ? static_cast<std::uint32_t>(descriptor.width) : 0U;
+    evidence.height = descriptor.height > 0 ? static_cast<std::uint32_t>(descriptor.height) : 0U;
+    evidence.sourceStride = descriptor.stride > 0 ? static_cast<std::uint64_t>(descriptor.stride) : 0U;
+    evidence.plannedBytes = evidence.sourceStride * evidence.height;
+    evidence.readableBytes = descriptor.readableBytes;
+    evidence.sourceFormat = descriptor.fgFormat;
+    anomalies->add(evidence);
 }
 
+/** What the DMA wrote. Without a known arrangement of the samples the part stays opaque. */
 [[nodiscard]] GraphicsSampleComponentLayout sourceLayout(
-    const FramegrabberDetail::CaptureFrameDescriptor& descriptor)
+    const FramegrabberDetail::CaptureFrameDescriptor& descriptor, FramegrabberDetail::FrameAnomalies* const anomalies)
 {
+    using Reason = FramegrabberDetail::FrameAnomalyReason;
     GraphicsSampleComponentLayout layout;
     layout.format = GraphicsFormatIdentity{GraphicsFormatAuthority::Vendor,
         static_cast<std::uint32_t>(descriptor.fgFormat), std::nullopt, "Basler Framegrabber FG_FORMAT"};
@@ -189,68 +254,52 @@ struct StandardPhysicalLayout
     auto& part = layout.parts.front();
     if (descriptor.reportedWidth > 0) part.source.reportedWidth = static_cast<std::uint64_t>(descriptor.reportedWidth);
     if (descriptor.reportedHeight > 0) part.source.reportedHeight = static_cast<std::uint64_t>(descriptor.reportedHeight);
-    const auto known = standardPhysicalLayout(descriptor);
-    if (known)
+    if (descriptor.pixelFormat == Framegrabber::PixelFormat::Jpeg)
+    {
+        part.kind = GraphicsSampleStorageKind::Encoded;
+        part.encoding = layout.format;
+    }
+    const auto format = nominalFormat(descriptor.pixelFormat);
+    const int step = format ? sampleStep(*format, descriptor.bitsPerPixel) : 0;
+    if (step == 0)
+    {
+        noteAnomaly(anomalies, Reason::UnknownFormatRaw, descriptor);
+        return layout;
+    }
+    if (descriptor.width <= 0 || descriptor.height <= 0 || descriptor.stride <= 0)
+    {
+        noteAnomaly(anomalies, Reason::InvalidGeometryRaw, descriptor);
+        return layout;
+    }
+
+    // Only whole pixels, and for two-pixel groups whole groups, are part of the image.
+    const auto groupBits = static_cast<std::int64_t>(format->samplesPerGroup()) * step;
+    const auto rowGroups = static_cast<std::int64_t>(descriptor.stride) * 8 / groupBits;
+    const std::int64_t groups = descriptor.width / format->pixels;
+    if (descriptor.width % format->pixels != 0) noteAnomaly(anomalies, Reason::OddWidthTrimmed, descriptor);
+    if (rowGroups < groups) noteAnomaly(anomalies, Reason::ShortRows, descriptor);
+    const std::int64_t width = (std::min)(groups, rowGroups) * format->pixels;
+    if (width == 0)
+    {
+        noteAnomaly(anomalies, Reason::InvalidGeometryRaw, descriptor);
+        return layout;
+    }
+
+    part.kind = GraphicsSampleStorageKind::Raster;
+    layout.extent = GraphicsSampleExtent{static_cast<std::uint64_t>(width), static_cast<std::uint64_t>(descriptor.height)};
+    part.extent = layout.extent;
+    part.raster = GraphicsRasterLayout{GraphicsSampleRowBoundary::LinePadded,
+                                       static_cast<std::uint64_t>(descriptor.stride) * 8U};
+    if (const auto known = standardPhysicalLayout(descriptor))
     {
         layout.standardLayoutFormat = GraphicsFormatIdentity{GraphicsFormatAuthority::Pfnc, known->code, std::nullopt, {}};
         part.byteOrder = known->byteOrder;
         part.bitOrder = known->bitOrder;
     }
-    const auto format = ::graphicsPixelFormat(descriptor.pixelFormat);
-    if (format == GraphicsImagePixelFormat::Jpeg)
-    {
-        part.kind = GraphicsSampleStorageKind::Encoded;
-        part.encoding = layout.format;
-    }
-    else if (knownRaster(format) && descriptor.width > 0 && descriptor.height > 0 && descriptor.stride > 0)
-    {
-        part.kind = GraphicsSampleStorageKind::Raster;
-        layout.extent = GraphicsSampleExtent{static_cast<std::uint64_t>(descriptor.width),
-                                             static_cast<std::uint64_t>(descriptor.height)};
-        part.raster = GraphicsRasterLayout{GraphicsSampleRowBoundary::LinePadded,
-                                            static_cast<std::uint64_t>(descriptor.stride) * 8U};
-        // Preserve the declared grid and spacing even for a short transfer. A part
-        // with no readable final-row start has no complete addressable sample grid.
-        const auto stride = static_cast<std::size_t>(descriptor.stride);
-        if (descriptor.readableBytes != 0U
-            && static_cast<std::size_t>(descriptor.height - 1) <= (descriptor.readableBytes - 1U) / stride)
-            part.extent = layout.extent;
-    }
+    else declareChannels(layout, *format, step, descriptor.stride);
     return layout;
 }
 
-void noteAnomaly(
-    FramegrabberDetail::FrameAnomalies* const anomalies,
-    const FramegrabberDetail::FrameAnomalyReason reason,
-    const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
-    const FramegrabberGraphicsFrameAdapter::FittedImage& fit,
-    const std::size_t plannedBytes) noexcept
-{
-    if (!anomalies) return;
-    FramegrabberDetail::FrameAnomalyEvidence evidence;
-    evidence.reason = reason;
-    evidence.width = static_cast<std::uint32_t>(fit.width);
-    evidence.height = static_cast<std::uint32_t>(fit.height);
-    evidence.sourceStride = descriptor.stride > 0 ? static_cast<std::uint64_t>(descriptor.stride) : 0U;
-    evidence.plannedBytes = plannedBytes;
-    evidence.readableBytes = descriptor.readableBytes;
-    evidence.sourceFormat = descriptor.fgFormat;
-    anomalies->add(evidence);
-}
-
-/** True when an int-sized layout of @p strideBytes by @p height rows is addressable. */
-[[nodiscard]] bool layoutAddressable(const std::size_t strideBytes, const std::size_t height) noexcept
-{
-    if (strideBytes == 0U
-        || strideBytes > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
-    {
-        return false;
-    }
-    return height == 0U
-        || strideBytes <= (std::numeric_limits<std::size_t>::max)() / height;
-}
-
-/** Capture facts share the unchanged timestamp/calibration/identity representation. */
 GraphicsCaptureInfo captureMetadata(const FramegrabberDetail::CaptureFrameDescriptor& descriptor)
 {
     GraphicsCaptureInfo capture;
@@ -282,22 +331,14 @@ void fillFrameMetadata(GraphicsFrameBuilder& builder, const FramegrabberDetail::
     metadata.attributes.setInteger("framegrabber.captureSequence", static_cast<std::int64_t>(descriptor.frameSeq));
 }
 
-void fillImageMetadata(GraphicsFrameBuilder::Image& image, const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
-                       const GraphicsCaptureInfo& capture)
-{
-    image->bitsPerPixel = descriptor.bitsPerPixel;
-    image->sourceFormat = descriptor.fgFormat;
-    image->frameSequence = descriptor.frameSeq;
-    if (image->pixelFormat == GraphicsImagePixelFormat::Mono16 && descriptor.bitsPerPixel > 8
-        && descriptor.bitsPerPixel < 16)
-        image->declaredMonoSourceBits = static_cast<std::uint8_t>(descriptor.bitsPerPixel);
-    image.capture() = capture;
-}
+using Outcome = FramegrabberGraphicsFrameAdapter::FrameBuildOutcome;
 
-void addOriginal(GraphicsFrameBuilder& builder, const GraphicsSampleComponentLayout& layout,
-                 const FramegrabberDetail::CaptureFrameDescriptor& descriptor, const std::uint8_t* const bytes,
-                 const GraphicsCaptureInfo& capture)
+/** Adds the received bytes and, if their arrangement is known, the image of them. */
+void addFrame(GraphicsFrameBuilder& builder, const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
+              const std::uint8_t* const bytes, FramegrabberDetail::FrameAnomalies* const anomalies)
 {
+    const auto capture = captureMetadata(descriptor);
+    const auto layout = sourceLayout(descriptor, anomalies);
     const auto source = builder.addSourceComponent("dma-source", layout,
         {{bytes, descriptor.readableBytes}}, "DMA original");
     source.capture() = capture;
@@ -307,129 +348,44 @@ void addOriginal(GraphicsFrameBuilder& builder, const GraphicsSampleComponentLay
         && *descriptor.reportedTransferBytes <= static_cast<std::size_t>((std::numeric_limits<std::int64_t>::max)()))
         source.capture().attributes.setInteger("framegrabber.reportedTransferBytes",
             static_cast<std::int64_t>(*descriptor.reportedTransferBytes));
-}
-
-using FittedImage = FramegrabberGraphicsFrameAdapter::FittedImage;
-using Outcome = FramegrabberGraphicsFrameAdapter::FrameBuildOutcome;
-
-GraphicsFrameBuilder::Image addDerived(GraphicsFrameBuilder& builder, const FittedImage& fit)
-{
-    auto image = builder.addImage("image", fit.width, fit.height, fit.format, "Image", {}, 0, fit.packing);
-    image.descriptor().derivedFromSources.push_back({"dma-source", 0U});
-    return image;
-}
-
-Outcome finishFrame(GraphicsFrameBuilder& builder, const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
-                    const GraphicsSampleComponentLayout& layout, const std::uint8_t* const original,
-                    const std::optional<FittedImage>& fit, std::optional<GraphicsFrameBuilder::Image>& image,
-                    const bool alias)
-{
-    const auto capture = captureMetadata(descriptor);
-    addOriginal(builder, layout, descriptor, original, capture);
-    if (alias) image.emplace(builder.addSourceImageView("image", "dma-source", 0U, "Image"));
-    if (image)
+    if (layout.extent)
     {
-        if (!alias)
-        {
-            // Only a genuinely separate fitted/converted presentation is written.
-            auto* const target = image->data();
-            if (!target) return Outcome::StorageRefused;
-            FramegrabberDetail::copyPayloadRows(target, static_cast<std::size_t>((*image)->stride),
-                static_cast<std::size_t>((*image)->height), original, fit->sourceStride, descriptor.readableBytes);
-        }
-        fillImageMetadata(*image, descriptor, capture);
+        const auto image = builder.addImage("image", source, "Image");
+        if (descriptor.pixelFormat == Framegrabber::PixelFormat::Mono16 && descriptor.bitsPerPixel > 0
+            && descriptor.bitsPerPixel < 16)
+            image->significantBits = static_cast<std::uint8_t>(descriptor.bitsPerPixel);
+        image.capture() = capture;
     }
     fillFrameMetadata(builder, descriptor);
-    return Outcome::Built;
+}
+
+[[nodiscard]] Outcome unusable(std::string* const failureReason)
+{
+    if (failureReason) *failureReason = "The DMA frame has no readable source bytes.";
+    return Outcome::Unusable;
 }
 } // namespace
 
 namespace FramegrabberGraphicsFrameAdapter
 {
-GraphicsImagePixelFormat graphicsPixelFormat(const Framegrabber::PixelFormat format) noexcept
-{
-    return ::graphicsPixelFormat(format);
-}
-
-std::optional<FittedImage> fitImage(
-    const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
-    FramegrabberDetail::FrameAnomalies* const anomalies) noexcept
-{
-    using Reason = FramegrabberDetail::FrameAnomalyReason;
-    if (descriptor.readableBytes == 0U) return std::nullopt;
-    FittedImage fit;
-    fit.format = ::graphicsPixelFormat(descriptor.pixelFormat);
-    if (!knownRaster(fit.format))
-    {
-        noteAnomaly(anomalies, Reason::UnknownFormatRaw, descriptor, fit, descriptor.readableBytes);
-        return std::nullopt;
-    }
-    if (descriptor.width <= 0 || descriptor.height <= 0 || descriptor.stride <= 0)
-    {
-        noteAnomaly(anomalies, Reason::InvalidGeometryRaw, descriptor, fit, descriptor.readableBytes);
-        return std::nullopt;
-    }
-    fit.width = descriptor.width;
-    fit.height = descriptor.height;
-    fit.sourceStride = static_cast<std::size_t>(descriptor.stride);
-    const int packedBits = GraphicsImageValidation::packedBitsPerPixel(fit.format);
-    // The word layout is selected only when the reported physical storage depth
-    // matches it. Do not mistake a 48-bit RGB10/12/14 container for packed RGB.
-    const auto wordBytes = minimumRowBytes(fit.format, 1, GraphicsImagePacking::LowBits);
-    if (packedBits > 0 && descriptor.bitsPerPixel > packedBits && wordBytes != 0U
-        && wordBytes * 8U == static_cast<std::size_t>(descriptor.bitsPerPixel))
-        fit.packing = GraphicsImagePacking::LowBits;
-    const bool significantMono16 = fit.format == GraphicsImagePixelFormat::Mono16
-        && descriptor.bitsPerPixel > 8 && descriptor.bitsPerPixel < 16;
-    if ((descriptor.bitsPerPixel > packedBits && fit.packing == GraphicsImagePacking::Packed)
-        || (descriptor.bitsPerPixel > 0 && descriptor.bitsPerPixel < packedBits && !significantMono16))
-    {
-        noteAnomaly(anomalies, Reason::UnknownFormatRaw, descriptor, fit, descriptor.readableBytes);
-        return std::nullopt;
-    }
-    const bool trimmed = GraphicsImageValidation::requiresEvenWidth(fit.format) && (fit.width & 1) != 0;
-    if (trimmed) --fit.width;
-    const std::size_t minimumRow = fit.width > 0 ? minimumRowBytes(fit.format, fit.width, fit.packing) : 0U;
-    if (minimumRow == 0U || !layoutAddressable(minimumRow, static_cast<std::size_t>(fit.height)))
-    {
-        noteAnomaly(anomalies, Reason::InvalidGeometryRaw, descriptor, fit, descriptor.readableBytes);
-        return std::nullopt;
-    }
-    const auto plannedBytes = minimumRow * static_cast<std::size_t>(fit.height);
-    if (trimmed) noteAnomaly(anomalies, Reason::OddWidthTrimmed, descriptor, fit, plannedBytes);
-    if (fit.sourceStride < minimumRow) noteAnomaly(anomalies, Reason::StridePadded, descriptor, fit, plannedBytes);
-    return fit;
-}
-
 FrameBuildOutcome buildFrame(
     GraphicsFrameBuilder& builder,
     const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
     FramegrabberDetail::CaptureCopyGate& copyGate,
     std::string* const failureReason)
 {
-    if (descriptor.readableBytes == 0U)
-    {
-        if (failureReason) *failureReason = "The DMA frame has no readable source bytes.";
-        return FrameBuildOutcome::Unusable;
-    }
-    const auto layout = sourceLayout(descriptor);
-    const bool alias = graphicsSourceCanAliasImage(layout, 0U, descriptor.readableBytes);
-    const auto fit = alias ? std::optional<FittedImage>{} : fitImage(descriptor, &copyGate.anomalies);
-    std::optional<GraphicsFrameBuilder::Image> image;
-    // Declare a derived destination before reserving the sole frame allocation.
-    if (fit) image.emplace(addDerived(builder, *fit));
-    auto* const original = builder.reserve(descriptor.readableBytes);
-    if (!original) return FrameBuildOutcome::StorageRefused;
-    const FramegrabberDetail::CaptureCopyPlan plan{descriptor.readableBytes, descriptor.readableBytes,
-                                                 1U, descriptor.readableBytes};
-    if (!copyGate.copyAndVerify(original, plan)) return FrameBuildOutcome::CopyDropped;
-    return finishFrame(builder, descriptor, layout, original, fit, image, alias);
+    if (descriptor.readableBytes == 0U) return unusable(failureReason);
+    auto* const bytes = builder.reserve(descriptor.readableBytes);
+    if (!bytes) return FrameBuildOutcome::StorageRefused;
+    if (!copyGate.copyAndVerify(bytes, descriptor.readableBytes)) return FrameBuildOutcome::CopyDropped;
+    addFrame(builder, descriptor, bytes, &copyGate.anomalies);
+    return FrameBuildOutcome::Built;
 }
 
 FrameBuildOutcome buildFixedFrame(
     GraphicsFrameBuilder& builder,
     const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
-    void* const bufferData,
+    const void* const bufferData,
     const std::size_t bufferBytes,
     const std::size_t readableBytes,
     FramegrabberDetail::FrameAnomalies* const anomalies,
@@ -437,16 +393,8 @@ FrameBuildOutcome buildFixedFrame(
 {
     FramegrabberDetail::CaptureFrameDescriptor effective = descriptor;
     effective.readableBytes = (std::min)(readableBytes, bufferBytes);
-    if (!bufferData || effective.readableBytes == 0U)
-    {
-        if (failureReason) *failureReason = "The DMA frame has no readable source bytes.";
-        return FrameBuildOutcome::Unusable;
-    }
-    const auto layout = sourceLayout(effective);
-    const bool alias = graphicsSourceCanAliasImage(layout, 0U, effective.readableBytes);
-    const auto fit = alias ? std::optional<FittedImage>{} : fitImage(effective, anomalies);
-    std::optional<GraphicsFrameBuilder::Image> image;
-    if (fit) image.emplace(addDerived(builder, *fit));
-    return finishFrame(builder, effective, layout, static_cast<const std::uint8_t*>(bufferData), fit, image, alias);
+    if (!bufferData || effective.readableBytes == 0U) return unusable(failureReason);
+    addFrame(builder, effective, static_cast<const std::uint8_t*>(bufferData), anomalies);
+    return FrameBuildOutcome::Built;
 }
 } // namespace FramegrabberGraphicsFrameAdapter

@@ -1,46 +1,22 @@
 #pragma once
 
+/** @file FramegrabberGraphicsFrameAdapter.h @brief Describes DMA buffers as GraphicsFrames. */
+
 #include "Framegrabber.h"
 #include "FramegrabberCaptureTransaction.h"
 
 #include <GraphicsEngine/GraphicsFrame.h>
 
 #include <cstddef>
-#include <optional>
 #include <string>
 
+/**
+ * A frame holds the bytes that the DMA wrote, exactly as they are, with the reported FG_FORMAT. If the arrangement of
+ * the samples is known, an image refers to them: nothing is unpacked, padded or copied, and samples that were not
+ * transferred are invalid. Other formats have no image.
+ */
 namespace FramegrabberGraphicsFrameAdapter
 {
-/** Maps a Framegrabber pixel format to GraphicsEngine's pixel format enum. */
-[[nodiscard]] GraphicsImagePixelFormat graphicsPixelFormat(
-    Framegrabber::PixelFormat format) noexcept;
-
-/**
- * @brief One DMA descriptor fitted into a GraphicsEngine image layout.
- *
- * `sourceStride` is the row spacing in the original DMA bytes.
- * A separately derived image uses tightly packed rows in `packing`.
- */
-struct FittedImage
-{
-    GraphicsImagePixelFormat format = GraphicsImagePixelFormat::Mono8;
-    int width = 0;
-    int height = 0;
-    std::size_t sourceStride = 0;
-    GraphicsImagePacking packing = GraphicsImagePacking::Packed;
-};
-
-/**
- * @brief Fits a known DMA sample format for a typed presentation, recording every fit.
- *
- * Unknown, raw and unrepresentable layouts have no typed presentation; the original
- * readable source bytes still become a frame. Known short rows may be zero-filled
- * in a separate derived presentation, never in the original source.
- */
-[[nodiscard]] std::optional<FittedImage> fitImage(
-    const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
-    FramegrabberDetail::FrameAnomalies* anomalies = nullptr) noexcept;
-
 enum class FrameBuildOutcome
 {
     Built,
@@ -53,11 +29,9 @@ enum class FrameBuildOutcome
 };
 
 /**
- * @brief Copies the readable DMA extent once through the synchronous overwrite-check gate.
+ * @brief Copies the readable DMA bytes once through the synchronous overwrite-check gate and describes them.
  *
- * The final frame preserves the source bytes and vendor format. An exact standard
- * layout gets a read-only alias; a known incompatible presentation is derived
- * from the retained source. On CopyDropped do not publish the builder.
+ * On CopyDropped do not publish the builder.
  */
 [[nodiscard]] FrameBuildOutcome buildFrame(
     GraphicsFrameBuilder& builder,
@@ -65,16 +39,11 @@ enum class FrameBuildOutcome
     FramegrabberDetail::CaptureCopyGate& copyGate,
     std::string* failureReason = nullptr);
 
-/**
- * @brief Retains the bytes already written by DMA into a fixed buffer.
- *
- * Exact source spans retain their original storage and readable padding; any
- * fitted or converted typed presentation is a separately owned derived view.
- */
+/** @brief Describes the bytes that the DMA wrote into a fixed buffer, where they stay. */
 [[nodiscard]] FrameBuildOutcome buildFixedFrame(
     GraphicsFrameBuilder& builder,
     const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
-    void* bufferData,
+    const void* bufferData,
     std::size_t bufferBytes,
     std::size_t readableBytes,
     FramegrabberDetail::FrameAnomalies* anomalies = nullptr,

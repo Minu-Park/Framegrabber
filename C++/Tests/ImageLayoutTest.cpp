@@ -170,12 +170,12 @@ int main(int argc, char** argv)
             evidence.reason = FrameAnomalyReason::ShortTransfer;
             anomalies.add(evidence);
         }
-        evidence.reason = FrameAnomalyReason::StridePadded;
+        evidence.reason = FrameAnomalyReason::ShortRows;
         anomalies.add(evidence);
         expect(anomalies.count == FrameAnomalies::capacity && anomalies.overflow == 4,
             "the record keeps its fixed capacity and counts overflow");
         expect(anomalies.countOf(FrameAnomalyReason::ShortTransfer) == FrameAnomalies::capacity + 3
-                   && anomalies.countOf(FrameAnomalyReason::StridePadded) == 1
+                   && anomalies.countOf(FrameAnomalyReason::ShortRows) == 1
                    && anomalies.total() == FrameAnomalies::capacity + 4,
             "overflow is counted per reason");
     }

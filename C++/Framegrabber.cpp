@@ -2823,12 +2823,9 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                             }
 
                             bool copyAndVerify(
-                                std::uint8_t* destination,
-                                const FramegrabberDetail::CaptureCopyPlan& plan) noexcept override
+                                std::uint8_t* destination, const std::size_t bytes) noexcept override
                             {
-                                if (_attempted || !destination || plan.destinationStride == 0
-                                    || plan.rows == 0
-                                    || plan.rows > plan.capacity / plan.destinationStride)
+                                if (_attempted || !destination || bytes == 0 || bytes > _readable)
                                 {
                                     return false;
                                 }
@@ -2838,10 +2835,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                                     _stopped = true;
                                     return false;
                                 }
-                                // Only bytes the SDK buffer holds are read; the rest is zero-filled.
-                                FramegrabberDetail::copyPayloadRows(
-                                    destination, plan.destinationStride, plan.rows, _source,
-                                    plan.sourceStride, _readable);
+                                std::memcpy(destination, _source, bytes);
                                 if (_stopRequested.load(std::memory_order_acquire))
                                 {
                                     _stopped = true;

@@ -22,26 +22,17 @@ public:
     {
     }
 
-    bool copyAndVerify(std::uint8_t* destination,
-                       const FramegrabberDetail::CaptureCopyPlan& plan) noexcept override
+    bool copyAndVerify(std::uint8_t* destination, const std::size_t bytes) noexcept override
     {
         ++copyAttempts;
-        lastPlan = plan;
         lastDestination = destination;
-        if (!destination || plan.destinationStride == 0 || plan.rows == 0
-            || plan.rows > plan.capacity / plan.destinationStride)
-        {
-            return false;
-        }
-        // Same row-by-row, zero-filling copy as the DMA gate: only bytes that exist are read.
-        FramegrabberDetail::copyPayloadRows(destination, plan.destinationStride, plan.rows,
-                                            _source.data(), plan.sourceStride, _source.size());
+        if (!destination || bytes == 0U || bytes > _source.size()) return false;
+        std::copy_n(_source.data(), bytes, destination);
         return !_rejectOverwrite;
     }
 
     int copyAttempts = 0;
     const std::uint8_t* lastDestination = nullptr;
-    FramegrabberDetail::CaptureCopyPlan lastPlan;
 
 private:
     std::vector<std::uint8_t> _source;
@@ -58,9 +49,31 @@ struct Built
     std::string failure;
     int copyAttempts = 0;
     const std::uint8_t* originalDestination = nullptr;
-    FramegrabberDetail::CaptureCopyPlan plan{};
     FramegrabberDetail::FrameAnomalies anomalies;
 };
+
+using Values = std::vector<std::optional<double>>;
+
+/** The image must refer to the received bytes and hold these numbers, pixel by pixel, for each channel. */
+void expectImage(const GraphicsFrame& frame, const int width, const int height, const std::vector<Values>& channels)
+{
+    assert(frame.images().size() == 1U && frame.sourceComponents().size() == 1U);
+    const GraphicsImage& image = frame.firstImage()->payload;
+    assert(image.width == width && image.height == height);
+    for (std::size_t channel = 0U; channel < channels.size(); ++channel)
+    {
+        const auto samples = image.channels[channel];
+        assert(samples.componentId == "dma-source");
+        const auto reader = frame.read(samples);
+        assert(reader.problem() == nullptr);
+        assert(channels[channel].size() == static_cast<std::size_t>(reader.width()) * static_cast<std::size_t>(reader.height()));
+        for (int row = 0; row < reader.height(); ++row)
+            for (int column = 0; column < reader.width(); ++column)
+                assert(reader.value(column, row)
+                    == channels[channel][static_cast<std::size_t>(row * reader.width() + column)]);
+    }
+    assert(channels.size() == image.channels.size() || !image.channels[channels.size()]);
+}
 
 Built build(const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
             std::vector<std::uint8_t> source,
@@ -72,7 +85,6 @@ Built build(const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
     result.outcome = FramegrabberGraphicsFrameAdapter::buildFrame(builder, descriptor, gate, &result.failure);
     result.copyAttempts = gate.copyAttempts;
     result.originalDestination = gate.lastDestination;
-    result.plan = gate.lastPlan;
     result.anomalies = gate.anomalies;
     if (result.outcome == BuildOutcome::Built)
     {
@@ -187,15 +199,10 @@ void normalGatedLineSources()
             assert(original.partBytes[0].data() == originalAddress
                 && original.partBytes[0].size() == samples.size()
                 && std::equal(samples.begin(), samples.end(), original.partBytes[0].begin()));
-            const auto* image = frame.firstImage();
-            assert(image && image->payload.width == expectedWidth && image->payload.height == expectedHeight
-                && image->payload.stride == expectedWidth);
-            assert(image->payload.pixels.data() == originalAddress
-                && image->payload.pixels.size() == samples.size());
-            assert(image->descriptor.sampleAliases.size() == 1U
-                && image->descriptor.sampleAliases[0].sourceComponentId == "dma-source"
-                && image->descriptor.sampleAliases[0].partIndex == 0U
-                && image->descriptor.derivedFromSources.empty());
+            Values values;
+            for (const auto sample : samples) values.push_back(double(sample));
+            expectImage(frame, expectedWidth, expectedHeight, {values});
+            assert(frame.firstImage()->descriptor.derivedFromSources.empty());
         };
         const auto copied = build(descriptor, samples);
         assert(copied.outcome == BuildOutcome::Built && copied.frame && copied.copyAttempts == 1);
@@ -249,9 +256,7 @@ void canonicalNormalSources()
     assert(source.payload.partBytes[0].data() == copied.originalDestination);
     assert(source.payload.partBytes[0].size() == padded.size()
         && std::equal(padded.begin(), padded.end(), source.payload.partBytes[0].begin()));
-    const auto& image = *copied.frame->firstImage();
-    assert(image.payload.pixels.data() == copied.originalDestination && image.payload.stride == 4);
-    assert(image.descriptor.sampleAliases.size() == 1U && image.descriptor.sampleAliases[0].sourceComponentId == "dma-source");
+    expectImage(*copied.frame, 2, 2, {{1, 2, 3, 4}});
 
     auto packed = mono8Descriptor(12U, 4, 2, 6);
     packed.fgFormat = FG_GRAY12;
@@ -267,8 +272,8 @@ void canonicalNormalSources()
     const auto& original = sourceOf(fixedFrame.value()).payload;
     assert(vendorIs(original.layout, FG_GRAY12) && standardIs(original.layout, 0x010C0047U));
     assert(original.partBytes[0].data() == slot.data() && original.partBytes[0].size() == 12U);
-    assert(fixedFrame.value().firstImage()->payload.pixels.data() == slot.data());
-    assert(fixedFrame.value().firstImage()->payload.packing == GraphicsImagePacking::Packed);
+    // Mono12p: the low bits of a sample come first.
+    expectImage(fixedFrame.value(), 4, 2, {{0x130, 0x323, 0x433, 0x353, 0x736, 0x383, 0xA39, 0x3B3}});
     assert(!sourceOf(fixedFrame.value()).descriptor.capture.attributes.find("framegrabber.reportedTransferBytes"));
 
     auto rgb = mono8Descriptor(30U, 4, 2, 15);
@@ -289,19 +294,21 @@ void canonicalNormalSources()
     assert(rawRgb.partBytes[0].data() == packedRgb.originalDestination);
     assert(rawRgb.partBytes[0].size() == colors.size()
         && std::equal(colors.begin(), colors.end(), rawRgb.partBytes[0].begin()));
-    const auto& displayed = *packedRgb.frame->firstImage();
-    assert(displayed.payload.packing == GraphicsImagePacking::Packed);
-    assert(displayed.payload.pixels.size() == colors.size()
-        && std::equal(colors.begin(), colors.end(), displayed.payload.pixels.begin()));
-    // Exact packed RGB10 alias: after the one DMA->original copy above, the displayed image
-    // is a view of that same original storage, with no second copy and no derived presentation.
-    // One alias names dma-source part 0.
-    assert(displayed.payload.pixels.data() == packedRgb.originalDestination);
-    assert(displayed.descriptor.sampleAliases.size() == 1U
-        && displayed.descriptor.sampleAliases[0].sample == GraphicsAliasedSample::ImagePixels
-        && displayed.descriptor.sampleAliases[0].sourceComponentId == "dma-source"
-        && displayed.descriptor.sampleAliases[0].partIndex == 0U);
-    assert(displayed.descriptor.derivedFromSources.empty());
+    const auto bits = [&](const std::size_t row, const std::size_t sample) {
+        std::uint32_t value = 0U;
+        for (std::size_t bit = 0U; bit < 10U; ++bit)
+        {
+            const std::size_t at = row * 120U + sample * 10U + bit;
+            value |= static_cast<std::uint32_t>(colors[at / 8U] >> (at % 8U) & 1U) << bit;
+        }
+        return double(value);
+    };
+    std::vector<Values> packedValues(3U);
+    for (std::size_t row = 0U; row < 2U; ++row)
+        for (std::size_t sample = 0U; sample < 12U; ++sample)
+            packedValues[sample % 3U].push_back(bits(row, sample));
+    expectImage(*packedRgb.frame, 4, 2, packedValues);
+    assert(packedRgb.frame->firstImage()->descriptor.derivedFromSources.empty());
 
     rgb.size = rgb.readableBytes = 24U;
     rgb.stride = 12;
@@ -310,8 +317,8 @@ void canonicalNormalSources()
     rgb.reportedPixelBits = 48;
     const auto words = build(rgb, std::vector<std::uint8_t>(24U, 0x02U));
     assert(words.frame && standardIs(sourceOf(*words.frame).payload.layout, 0x02300018U));
-    assert(words.frame->firstImage()->payload.packing == GraphicsImagePacking::LowBits);
-    assert(words.frame->firstImage()->payload.pixels.data() == words.originalDestination);
+    const Values word(4U, 0x202);
+    expectImage(*words.frame, 2, 2, {word, word, word});
 
     // When the SDK does not supply a depth, keep the original ID and the nominal
     // presentation, but do not assert a standard physical encoding from a guess.
@@ -322,22 +329,66 @@ void canonicalNormalSources()
     assert(vendorIs(nominalSource.payload.layout, FG_RGB10));
     assert(!nominalSource.payload.layout.standardLayoutFormat);
     assert(!nominalSource.descriptor.capture.attributes.find("framegrabber.reportedBitsPerPixel"));
-    assert(nominalOnly.frame->firstImage()->descriptor.sampleAliases.empty());
-    assert(nominalOnly.frame->firstImage()->descriptor.derivedFromSources.size() == 1U);
+    assert(nominalSource.payload.layout.channels.size() == 3U);
+    expectImage(*nominalOnly.frame, 2, 2, {word, word, word});
 
     auto raw = mono8Descriptor(4U, 2, 2, 2);
     raw.fgFormat = FG_RAW;
     raw.pixelFormat = Format::Raw;
     const auto opaque = build(raw, {9U, 8U, 7U, 6U});
     assert(opaque.frame && !opaque.frame->hasImage() && opaque.copyAttempts == 1);
-    assert(opaque.anomalies.total() == 1U
-        && opaque.anomalies.countOf(Anomaly::UnknownFormatRaw) == 1U
-        && opaque.anomalies.countOf(Anomaly::UnknownFormatMapped) == 0U);
+    assert(opaque.anomalies.total() == 1U && opaque.anomalies.countOf(Anomaly::UnknownFormatRaw) == 1U);
     const auto& rawOnly = sourceOf(*opaque.frame).payload;
     assert(vendorIs(rawOnly.layout, FG_RAW) && !rawOnly.layout.standardLayoutFormat);
     assert(rawOnly.layout.parts[0].kind == GraphicsSampleStorageKind::Opaque);
     assert(!rawOnly.layout.parts[0].raster && rawOnly.partBytes[0].data() == opaque.originalDestination
         && rawOnly.partBytes[0][3] == 6U);
+}
+
+/** Formats that no standard code describes: the channels lie where the applet tables put them. */
+void declaredFormats()
+{
+    using Format = Framegrabber::PixelFormat;
+    struct Case { Format format; int fgFormat; int bits; int width; std::vector<std::uint8_t> row; std::vector<Values> channels; };
+    const std::vector<Case> cases{
+        {Format::RGBX32, FG_RGBX32, 32, 2, {1, 2, 3, 4, 5, 6, 7, 8}, {{1, 5}, {2, 6}, {3, 7}}},
+        {Format::RGBA32, FG_COL32, 32, 2, {1, 2, 3, 4, 5, 6, 7, 8}, {{1, 5}, {2, 6}, {3, 7}, {4, 8}}},
+        {Format::BGRA32, FG_BGRA8, 0, 1, {1, 2, 3, 4}, {{1}, {2}, {3}, {4}}},
+        {Format::YCbCr422_8, FG_YUV422_8, 16, 4, {1, 2, 3, 4, 5, 6, 7, 8}, {{1, 3, 5, 7}, {2, 2, 6, 6}, {4, 4, 8, 8}}},
+        {Format::YCbCr422_8_CbYCrY, FG_YCBCR422_8, 16, 4, {1, 2, 3, 4, 5, 6, 7, 8}, {{1, 1, 5, 5}, {2, 4, 6, 8}, {3, 3, 7, 7}}},
+        {Format::BiColorGRGB8, FG_BICOLOR_GRGB8, 16, 4, {1, 2, 3, 4, 5, 6, 7, 8}, {{1, 3, 5, 7}, {2, 2, 6, 6}, {4, 4, 8, 8}}},
+        {Format::BiColorGBGR10, FG_BICOLOR_GBGR10, 20, 2, {0x01, 0x08, 0x30, 0x00, 0x01}, {{1, 3}, {2, 2}, {4, 4}}},
+        {Format::Mono32, FG_GRAY32, 32, 2, {1, 0, 0, 0x80, 2, 0, 0, 0}, {{2147483649.0, 2}}},
+        {Format::Binary, FG_BINARY, 1, 8, {0x05}, {{1, 0, 1, 0, 0, 0, 0, 0}}},
+        {Format::Mono10, FG_GRAY10, 16, 2, {0xFF, 0x03, 0x01, 0x02}, {{1023, 513}}},
+        {Format::RGB14, FG_RGB14, 42, 1, {0x01, 0x80, 0x00, 0x30, 0x00, 0x00}, {{1}, {2}, {3}}},
+    };
+    for (const auto& item : cases)
+    {
+        auto descriptor = mono8Descriptor(item.row.size(), item.width, 1, static_cast<int>(item.row.size()));
+        descriptor.pixelFormat = item.format;
+        descriptor.fgFormat = item.fgFormat;
+        descriptor.bitsPerPixel = item.bits;
+        descriptor.reportedPixelBits.reset();
+        if (item.bits != 0) descriptor.reportedPixelBits = item.bits;
+        const auto built = build(descriptor, item.row);
+        assert(built.frame && built.anomalies.total() == 0U);
+        const auto& layout = built.frame->firstSourceComponent()->payload.layout;
+        assert(!layout.standardLayoutFormat && layout.channels.size() == item.channels.size());
+        expectImage(*built.frame, item.width, 1, item.channels);
+    }
+
+    auto bayer = mono8Descriptor(4U, 2, 2, 2);
+    bayer.pixelFormat = Format::BayerGB8;
+    bayer.fgFormat = FG_BAYERGB8;
+    bayer.reportedPixelBits.reset();
+    const auto mosaic = build(bayer, {1, 2, 3, 4});
+    expectImage(*mosaic.frame, 2, 2, {{1, 2, 3, 4}});
+    const auto channels = graphicsChannelLayout(mosaic.frame->firstSourceComponent()->payload.layout);
+    using Role = GraphicsChannelRole;
+    assert(channels.channels.front().role == Role::Mosaic && channels.mosaic);
+    assert(channels.mosaic->at(0U, 0U) == Role::Green && channels.mosaic->at(1U, 0U) == Role::Blue
+        && channels.mosaic->at(0U, 1U) == Role::Red && channels.mosaic->at(1U, 1U) == Role::Green);
 }
 
 } // namespace
@@ -348,6 +399,7 @@ int main(int argc, char** argv)
     if (argc == 2 && std::string(argv[1]) == "--line-gated-layout") return 0;
     canonicalNormalSources();
     if (argc == 2 && std::string(argv[1]) == "--canonical") return 0;
+    declaredFormats();
     {
         using FramegrabberDetail::exposureIsFixed;
         const std::string both = R"(<Float Name="ExposureTime"/><Enumeration Name="ExposureMode"/><Enumeration Name="ExposureAuto"/>)";
@@ -389,18 +441,10 @@ int main(int argc, char** argv)
         const Built built = build(descriptor, {1U, 2U, 3U, 4U});
         assert(built.outcome == BuildOutcome::Built);
         assert(built.copyAttempts == 1);
-        assert(built.plan.destinationStride == 4U && built.plan.rows == 1U && built.plan.sourceStride == 4U);
         assert(built.frame.has_value() && built.frame->isValid());
         const GraphicsImageResource* const resource = built.frame->firstImage();
         assert(resource != nullptr);
-        const GraphicsImage& image = resource->payload;
-        assert(image.isValid());
-        assert(image.pixelFormat == GraphicsImagePixelFormat::Mono8);
-        assert(image.width == 2 && image.height == 2 && image.stride == 2);
-        assert(image.bitsPerPixel == 8 && image.sourceFormat == FG_GRAY);
-        assert(image.frameSequence == 9U);
-        assert(image.pixels.size() == 4U);
-        assert(image.data()[0] == 1U && image.data()[1] == 2U && image.data()[2] == 3U && image.data()[3] == 4U);
+        expectImage(*built.frame, 2, 2, {{1, 2, 3, 4}});
         assert(resource->descriptor.capture.time.ticks == 999U);
         assert(resource->descriptor.capture.time.ticksPerSecond == 1000U);
         assert(resource->descriptor.capture.time.clock == GraphicsClock::Device);
@@ -418,12 +462,13 @@ int main(int argc, char** argv)
     }
 
     {
-        // A transfer shorter than the planned image is zero-filled, not refused.
+        // What a transfer lacks is invalid; the image keeps its declared size.
         const Built built = build(mono8Descriptor(3U, 2, 2, 2), {1U, 2U, 3U});
         assert(built.outcome == BuildOutcome::Built);
-        const GraphicsImage& image = built.frame->firstImage()->payload;
-        assert(image.isValid() && image.pixels.size() == 4U);
-        assert(image.data()[2] == 3U && image.data()[3] == 0U);
+        expectImage(*built.frame, 2, 2, {{1, 2, 3, std::nullopt}});
+        // So are whole rows.
+        const Built oneRow = build(mono8Descriptor(2U, 2, 3, 2), {1U, 2U});
+        expectImage(*oneRow.frame, 2, 3, {{1, 2, std::nullopt, std::nullopt, std::nullopt, std::nullopt}});
         // No capture facts were sampled: nothing is invented.
         assert(built.frame->metadata().frameId.empty() && !built.frame->metadata().frameIndex);
         assert(built.frame->firstImage()->descriptor.capture.time.clock == GraphicsClock::None);
@@ -459,8 +504,7 @@ int main(int argc, char** argv)
         const auto& original = built.frame->firstSourceComponent()->payload;
         assert(original.layout.format && original.layout.format->code == 0x7FFFU && !original.layout.standardLayoutFormat);
         assert(built.anomalies.total() == 1U
-            && built.anomalies.countOf(Anomaly::UnknownFormatRaw) == 1U
-            && built.anomalies.countOf(Anomaly::UnknownFormatMapped) == 0U);
+            && built.anomalies.countOf(Anomaly::UnknownFormatRaw) == 1U);
     }
 
     {
@@ -477,15 +521,13 @@ int main(int argc, char** argv)
         descriptor.frameSeq = 3U;
         const Built built = build(descriptor, {1U, 2U, 3U, 4U});
         assert(built.outcome == BuildOutcome::Built);
-        const GraphicsImage& image = built.frame->firstImage()->payload;
-        assert(image.width == 2);
-        assert(image.pixelFormat == GraphicsImagePixelFormat::YCbCr422_8);
+        expectImage(*built.frame, 2, 1, {{1, 3}, {2, 2}, {4, 4}});
         assert(built.anomalies.total() == 1U
             && built.anomalies.countOf(Anomaly::OddWidthTrimmed) == 1U);
     }
 
     {
-        // A source stride below the format row size is padded row by row.
+        // Pixels that do not fit between two rows are not part of the image.
         FramegrabberDetail::CaptureFrameDescriptor descriptor;
         descriptor.size = descriptor.readableBytes = 4U;
         descriptor.fgFormat = FG_GRAY16;
@@ -498,23 +540,15 @@ int main(int argc, char** argv)
         descriptor.frameSeq = 4U;
         const Built built = build(descriptor, {1U, 2U, 3U, 4U});
         assert(built.outcome == BuildOutcome::Built);
-        assert(built.plan.sourceStride == 4U && built.plan.destinationStride == 4U && built.plan.rows == 1U);
-        const GraphicsImage& image = built.frame->firstImage()->payload;
-        assert(image.stride == 4 && image.pixels.size() == 8U);
-        assert(built.anomalies.total() == 1U
-            && built.anomalies.countOf(Anomaly::StridePadded) == 1U);
-        assert(image.data()[0] == 1U && image.data()[1] == 2U && image.data()[2] == 0U && image.data()[3] == 0U);
-        assert(image.data()[4] == 3U && image.data()[5] == 4U && image.data()[6] == 0U);
+        expectImage(*built.frame, 1, 2, {{0x201, 0x403}});
+        assert(built.anomalies.total() == 1U && built.anomalies.countOf(Anomaly::ShortRows) == 1U);
     }
 
     {
-        // Padded DMA rows remain exact in the original and its byte-identical alias.
+        // Padded DMA rows stay as they are.
         const Built built = build(mono8Descriptor(8U, 2, 2, 4), {1U, 2U, 9U, 9U, 5U, 6U, 9U, 9U});
         assert(built.outcome == BuildOutcome::Built);
-        assert(built.plan.sourceStride == 8U && built.plan.destinationStride == 8U && built.plan.rows == 1U);
-        const GraphicsImage& image = built.frame->firstImage()->payload;
-        assert(image.stride == 4 && image.pixels.size() == 8U);
-        assert(image.data()[0] == 1U && image.data()[1] == 2U && image.data()[4] == 5U && image.data()[5] == 6U);
+        expectImage(*built.frame, 2, 2, {{1, 2, 5, 6}});
     }
 
     {
@@ -526,7 +560,7 @@ int main(int argc, char** argv)
     }
 
     {
-        // Short DMA data keeps only the readable original bytes; the fitted presentation is separate.
+        // Short DMA data keeps only the readable bytes, in place.
         using FramegrabberGraphicsFrameAdapter::buildFixedFrame;
 
         GraphicsFrameBuilder builder;
@@ -564,16 +598,11 @@ int main(int argc, char** argv)
         assert(outcome == BuildOutcome::Built);
         const auto published = builder.publish();
         assert(published);
-        const GraphicsImage& image = published.value().firstImage()->payload;
-        assert(image.pixelFormat == GraphicsImagePixelFormat::Mono16);
-        assert(image.declaredMonoSourceBits == 12);
-        assert(image.pixels.data() != reserved);
+        assert(published.value().firstImage()->payload.significantBits == 12U);
         assert(published.value().firstSourceComponent()->payload.partBytes[0].data() == reserved);
         assert(published.value().firstSourceComponent()->payload.partBytes[0].size() == 6U);
-        assert(image.pixels[0] == 0x11U && image.pixels[5] == 0x04U);
-        assert(image.pixels[6] == 0x00U && image.pixels[7] == 0x00U); // Short-payload tail cleared!
-        // The fixed path fills the same image fields and capture metadata as the copied path.
-        assert(image.bitsPerPixel == 12 && image.sourceFormat == FG_GRAY16 && image.frameSequence == 42U);
+        expectImage(published.value(), 2, 2, {{0x211, 0x322, 0x433, std::nullopt}});
+        // The fixed path gives the same capture metadata as the copied path.
         const auto& capture = published.value().firstImage()->descriptor.capture;
         assert(capture.time.ticks == 4242U && capture.time.ticksPerSecond == 2000U);
         assert(capture.time.clock == GraphicsClock::Device);
@@ -589,7 +618,7 @@ int main(int argc, char** argv)
             published.value().metadata().attributes.find("framegrabber.captureSequence");
         assert(fixedSequence != nullptr && fixedSequence->integer == 42);
 
-        // The incomplete packed transfer keeps its received bytes; only its derived image is padded.
+        // An incomplete packed transfer.
         FixedTestSource packedSource(64U);
         for (std::size_t i = 0U; i < 9U; ++i) packedSource.data()[i] = static_cast<std::uint8_t>(0x30U + i);
         FramegrabberDetail::CaptureFrameDescriptor packedDesc;
@@ -608,15 +637,11 @@ int main(int argc, char** argv)
         assert(packedOutcome == BuildOutcome::Built);
         const auto packedFrame = packedBuilder.publish();
         assert(packedFrame);
-        const GraphicsImage& packedImg = packedFrame.value().firstImage()->payload;
-        assert(packedImg.pixelFormat == GraphicsImagePixelFormat::Mono10);
-        assert(packedImg.packing == GraphicsImagePacking::Packed && packedImg.stride == 5);
-        assert(packedImg.pixels.data() != packedSource.data());
         assert(packedFrame.value().firstSourceComponent()->payload.partBytes[0].data() == packedSource.data());
         assert(packedFrame.value().firstSourceComponent()->payload.partBytes[0].size() == 9U);
-        assert(packedImg.pixels[0] == 0x30U && packedImg.pixels[8] == 0x38U && packedImg.pixels[9] == 0U);
+        expectImage(packedFrame.value(), 4, 2, {{0x130, 0x8c, 0x333, 0xd0, 0x235, 0x1cd, 0x383, std::nullopt}});
 
-        // A row without room for its last pixel moves to ordinary frame memory.
+        // Rows without room for their last pixel.
         FixedTestSource fittedSource(64U);
         for (std::size_t i = 0U; i < 8U; ++i) fittedSource.data()[i] = static_cast<std::uint8_t>(0x40U + i);
         packedDesc.size = 8U;
@@ -626,8 +651,7 @@ int main(int argc, char** argv)
                == BuildOutcome::Built);
         const auto fittedFrame = fittedBuilder.publish();
         assert(fittedFrame);
-        const GraphicsImage& fittedImg = fittedFrame.value().firstImage()->payload;
-        assert(fittedImg.pixels.data() != fittedSource.data() && fittedImg.stride == 5);
-        assert(fittedImg.pixels[3] == 0x43U && fittedImg.pixels[4] == 0U && fittedImg.pixels[5] == 0x44U);
+        assert(fittedFrame.value().firstSourceComponent()->payload.partBytes[0].data() == fittedSource.data());
+        expectImage(fittedFrame.value(), 3, 2, {{0x140, 0x90, 0x34, 0x144, 0x191, 0x74}});
     }
 }

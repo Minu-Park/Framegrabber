@@ -54,24 +54,12 @@ struct CaptureFrameDescriptor
     std::optional<int> reportedPixelBits;
 };
 
-/** @brief Destination layout the consumer fitted for one frame copy. */
-struct CaptureCopyPlan
-{
-    /** Writable bytes behind the destination; equals `destinationStride * rows`. */
-    std::size_t capacity = 0;
-    std::size_t destinationStride = 0;
-    std::size_t rows = 0;
-    /** Source row spacing to read with; equal to `destinationStride` for a linear byte copy. */
-    std::size_t sourceStride = 0;
-};
-
 /**
  * @brief Synchronous copy and ACQ_STANDARD overwrite-check gate valid only for one frame call.
  *
  * No raw DMA pointer leaves Framegrabber; the callee passes its writable destination buffer
- * and the destination layout it fitted, and Framegrabber copies once row by row, reading only
- * bytes the SDK buffer holds and zero-filling the rest, then verifies Fg_getStatusEx before
- * returning. The gate also carries the frame's anomaly record: Framegrabber seeds it with the
+ * and how much it wants, at most `readableBytes` of the descriptor. Framegrabber copies these
+ * bytes once, then verifies Fg_getStatusEx before returning. The gate also carries the frame's anomaly record: Framegrabber seeds it with the
  * transfer fits and the consumer appends its own before the call returns.
  */
 class CaptureCopyGate
@@ -79,7 +67,7 @@ class CaptureCopyGate
 public:
     virtual ~CaptureCopyGate() = default;
     [[nodiscard]] virtual bool copyAndVerify(
-        std::uint8_t* destination, const CaptureCopyPlan& plan) noexcept = 0;
+        std::uint8_t* destination, std::size_t bytes) noexcept = 0;
 
     /** @brief Fixed-capacity anomalies fitted into this frame; counted after the call. */
     FrameAnomalies anomalies;

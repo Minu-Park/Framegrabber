@@ -5,8 +5,8 @@
  * @brief Bounded, allocation-free record of the data anomalies fitted into one DMA frame.
  *
  * Playground never rejects device data for a validation reason: a short, padded, oversized or
- * unknown-format transfer is fitted into a valid image layout and published. Each fit that
- * changed what the device delivered is recorded here instead, with fixed numeric evidence only.
+ * unknown-format transfer is described as far as possible and published. Each contradiction to what
+ * was configured is recorded here instead, with fixed numeric evidence only.
  * The record is a plain value with fixed capacity, so the per-frame path allocates nothing.
  */
 
@@ -17,14 +17,14 @@
 namespace FramegrabberDetail
 {
 
-/** @brief What a fit changed relative to what the device delivered. */
+/** @brief How a transfer differs from what was configured, or why it has no image. */
 enum class FrameAnomalyReason : std::uint8_t
 {
     /** FG_TRANSFER_LEN could not be read; the declared frame size was assumed readable. */
     TransferLengthUnavailable,
     /** The transfer is larger than the DMA buffer; only the buffer's bytes were read. */
     TransferExceedsBuffer,
-    /** Fewer bytes arrived than the planned image holds; the rest is zero-filled. */
+    /** Fewer bytes arrived than the planned image holds; the rest is missing. */
     ShortTransfer,
     /** The transfer length is not a whole number of rows; the declared geometry was used. */
     PartialRowLength,
@@ -32,15 +32,13 @@ enum class FrameAnomalyReason : std::uint8_t
     RowSmallerThanPixel,
     /** Rows are padded or narrower than configured; the delivered width was published. */
     GeometryNarrowed,
-    /** Historical reason retained for stable diagnostic indexing; the canonical adapter does not guess a format. */
-    UnknownFormatMapped,
     /** No supported typed image fits; the original readable source component is published without an image. */
     UnknownFormatRaw,
     /** Width, height or stride was unusable for a typed image; original bytes are retained without inventing rows. */
     InvalidGeometryRaw,
-    /** The source stride is below the format's row size; rows were copied into a wider stride. */
-    StridePadded,
-    /** A YCbCr 4:2:2 image has an odd width; the last column was trimmed. */
+    /** The rows lie closer together than their pixels need; columns without room are not part of the image. */
+    ShortRows,
+    /** A YCbCr 4:2:2 or BiColor image has an odd width; the last column is not part of the image. */
     OddWidthTrimmed
 };
 
@@ -58,10 +56,9 @@ inline constexpr std::size_t kFrameAnomalyReasonCount =
     case FrameAnomalyReason::PartialRowLength: return "partial_row_length";
     case FrameAnomalyReason::RowSmallerThanPixel: return "row_smaller_than_pixel";
     case FrameAnomalyReason::GeometryNarrowed: return "geometry_narrowed";
-    case FrameAnomalyReason::UnknownFormatMapped: return "unknown_format_mapped";
     case FrameAnomalyReason::UnknownFormatRaw: return "unknown_format_raw";
     case FrameAnomalyReason::InvalidGeometryRaw: return "invalid_geometry_raw";
-    case FrameAnomalyReason::StridePadded: return "stride_padded";
+    case FrameAnomalyReason::ShortRows: return "short_rows";
     case FrameAnomalyReason::OddWidthTrimmed: return "odd_width_trimmed";
     }
     return "unknown";
