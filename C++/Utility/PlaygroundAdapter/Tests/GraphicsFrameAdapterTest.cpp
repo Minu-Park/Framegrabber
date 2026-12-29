@@ -394,7 +394,7 @@ void declaredFormats()
         const bool assumed = item.fgFormat == FG_COL32 || item.fgFormat == FG_YUV422_8 || item.fgFormat == FG_YCBCR422_8;
         for (const auto* const capture : {&source.descriptor.capture, &built.frame->firstImage()->descriptor.capture})
         {
-            const auto* const mark = capture->attributes.find("framegrabber.channelOrderAssumed");
+            const auto* const mark = capture->attributes.find("channelOrderAssumed");
             assert(assumed ? mark && mark->boolean : !mark);
         }
     }

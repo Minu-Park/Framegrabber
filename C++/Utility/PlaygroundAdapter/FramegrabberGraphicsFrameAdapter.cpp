@@ -368,8 +368,8 @@ void addFrame(GraphicsFrameBuilder& builder, const FramegrabberDetail::CaptureFr
         image.capture() = capture;
         if (isChannelOrderAssumed(descriptor.fgFormat))
         {
-            source.capture().attributes.setBoolean("framegrabber.channelOrderAssumed", true);
-            image.capture().attributes.setBoolean("framegrabber.channelOrderAssumed", true);
+            source.capture().attributes.setBoolean("channelOrderAssumed", true);
+            image.capture().attributes.setBoolean("channelOrderAssumed", true);
         }
     }
     fillFrameMetadata(builder, descriptor);

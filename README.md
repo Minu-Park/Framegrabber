@@ -70,8 +70,10 @@ matching SDK-reported bits per pixel. In particular:
   designation alone does not establish byte order, color matrix or range.
 - `FG_COL32`, `FG_YUV422_8` and `FG_YCBCR422_8` are therefore shown in the
   order that is usual for them, and their capture information has
-  `framegrabber.channelOrderAssumed` (true). The numbers are those of the
-  buffer; which color a number belongs to is not confirmed.
+  `channelOrderAssumed` (true). The numbers are those of the
+  buffer; which color a number belongs to is not confirmed. "Incomplete and
+  assumed samples" of the Plugin SDK guide defines the attribute for all
+  plugins and consumers.
 - Samples of 10, 12 and 14 bits are packed or lie in 16-bit words. Only the
   bits per pixel that the SDK reports tell the two apart. Without them the
   frame keeps the received bytes and has no image.
