@@ -320,17 +320,22 @@ void canonicalNormalSources()
     const Values word(4U, 0x202);
     expectImage(*words.frame, 2, 2, {word, word, word});
 
-    // When the SDK does not supply a depth, keep the original ID and the nominal
-    // presentation, but do not assert a standard physical encoding from a guess.
+    // FG_RGB10 is packed or lies in 16-bit words. If the SDK does not report the depth, nothing tells
+    // where a sample lies: only the received bytes and their identity stay.
     rgb.reportedPixelBits.reset();
-    const auto nominalOnly = build(rgb, std::vector<std::uint8_t>(24U, 0x02U));
-    assert(nominalOnly.frame && nominalOnly.frame->firstImage());
-    const auto& nominalSource = sourceOf(*nominalOnly.frame);
-    assert(vendorIs(nominalSource.payload.layout, FG_RGB10));
-    assert(!nominalSource.payload.layout.standardLayoutFormat);
-    assert(!nominalSource.descriptor.capture.attributes.find("framegrabber.reportedBitsPerPixel"));
-    assert(nominalSource.payload.layout.channels.size() == 3U);
-    expectImage(*nominalOnly.frame, 2, 2, {word, word, word});
+    for (const int planned : {30, 48})
+    {
+        rgb.bitsPerPixel = planned;
+        const auto unknown = build(rgb, std::vector<std::uint8_t>(24U, 0x02U));
+        assert(unknown.frame && !unknown.frame->hasImage());
+        assert(unknown.anomalies.total() == 1U && unknown.anomalies.countOf(Anomaly::UnknownFormatRaw) == 1U);
+        const auto& unknownSource = sourceOf(*unknown.frame);
+        assert(vendorIs(unknownSource.payload.layout, FG_RGB10));
+        assert(!unknownSource.payload.layout.standardLayoutFormat && unknownSource.payload.layout.channels.empty());
+        assert(unknownSource.payload.layout.parts[0].kind == GraphicsSampleStorageKind::Opaque);
+        assert(unknownSource.payload.partBytes[0].size() == 24U);
+        assert(!unknownSource.descriptor.capture.attributes.find("framegrabber.reportedBitsPerPixel"));
+    }
 
     auto raw = mono8Descriptor(4U, 2, 2, 2);
     raw.fgFormat = FG_RAW;
@@ -373,9 +378,25 @@ void declaredFormats()
         if (item.bits != 0) descriptor.reportedPixelBits = item.bits;
         const auto built = build(descriptor, item.row);
         assert(built.frame && built.anomalies.total() == 0U);
-        const auto& layout = built.frame->firstSourceComponent()->payload.layout;
-        assert(!layout.standardLayoutFormat && layout.channels.size() == item.channels.size());
+        const auto& source = *built.frame->firstSourceComponent();
+        const auto& layout = source.payload.layout;
+        const bool unusedSample = item.fgFormat == FG_RGBX32;
+        assert(!layout.standardLayoutFormat && layout.channels.size() == item.channels.size() + (unusedSample ? 1U : 0U));
         expectImage(*built.frame, item.width, 1, item.channels);
+        if (unusedSample)
+        {
+            // It is no opacity, but it was received and can be read.
+            assert(layout.channels[3].role == GraphicsChannelRole::Unknown);
+            const auto reader = built.frame->read(GraphicsChannelRef{"dma-source", 3U});
+            assert(reader.problem() == nullptr && reader.value(0, 0) == 4.0 && reader.value(1, 0) == 8.0);
+        }
+        // The SDK does not say in which order the samples of these formats lie.
+        const bool assumed = item.fgFormat == FG_COL32 || item.fgFormat == FG_YUV422_8 || item.fgFormat == FG_YCBCR422_8;
+        for (const auto* const capture : {&source.descriptor.capture, &built.frame->firstImage()->descriptor.capture})
+        {
+            const auto* const mark = capture->attributes.find("framegrabber.channelOrderAssumed");
+            assert(assumed ? mark && mark->boolean : !mark);
+        }
     }
 
     auto bayer = mono8Descriptor(4U, 2, 2, 2);

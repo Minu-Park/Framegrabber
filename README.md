@@ -62,13 +62,19 @@ matching SDK-reported bits per pixel. In particular:
 - The SDK specifies four 8-bit components for `FG_COL32`, but its generic
   definition does not specify their order or alpha semantics.
   `FG_RGBX*` identifies an additional fourth component, not necessarily
-  alpha. `FG_COL32` is shown as red, green, blue and alpha, and the fourth
-  component of `FG_RGBX*` is not shown. These declared channels do not
-  establish a standard layout for these vendor formats.
+  alpha. `FG_COL32` is shown as red, green, blue and alpha. The fourth
+  component of `FG_RGBX*` is not part of the image; it is a channel
+  without a meaning of the original component, so its numbers can be read.
 - `FG_YUV422_8` (0x4208) and `FG_YCBCR422_8` (0x0721) are distinct
   vendor codes. The applet table labels the former YCbCr422_8, but a
   designation alone does not establish byte order, color matrix or range.
-  Their declared channels are not asserted as a standard format.
+- `FG_COL32`, `FG_YUV422_8` and `FG_YCBCR422_8` are therefore shown in the
+  order that is usual for them, and their capture information has
+  `framegrabber.channelOrderAssumed` (true). The numbers are those of the
+  buffer; which color a number belongs to is not confirmed.
+- Samples of 10, 12 and 14 bits are packed or lie in 16-bit words. Only the
+  bits per pixel that the SDK reports tell the two apart. Without them the
+  frame keeps the received bytes and has no image.
 
 Color order and precision still need verification on the intended board and
 camera.

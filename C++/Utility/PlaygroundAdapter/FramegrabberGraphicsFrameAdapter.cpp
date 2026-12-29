@@ -13,7 +13,7 @@ using Role = GraphicsChannelRole;
 /** The samples of a DMA format in the order in which they lie in the buffer. */
 struct NominalFormat
 {
-    /** One letter for each sample of a group of pixels: M mono, F color filter, R, G, B, A, X unused, Y, U and V. */
+    /** One letter for each sample of a group of pixels: M mono, F color filter, R, G, B, A, X without a meaning, Y, U and V. */
     const char* samples = nullptr;
     int bits = 0;
     /** Pixels of a group. */
@@ -108,15 +108,24 @@ struct NominalFormat
     }
 }
 
-/**
- * Bits from one sample to the next, or 0 if @p pixelBits contradicts the format. Samples follow each other without
- * gaps, or each lies in the low bits of a 16-bit word.
- */
-[[nodiscard]] int sampleStep(const NominalFormat& format, const int pixelBits) noexcept
+/** Whether the SDK names the samples of this format, but not the order in which they lie in a pixel. */
+[[nodiscard]] bool isChannelOrderAssumed(const int fgFormat) noexcept
 {
+    return fgFormat == FG_COL32 || fgFormat == FG_YUV422_8 || fgFormat == FG_YCBCR422_8;
+}
+
+/**
+ * Bits from one sample to the next, or 0 if they are not known. Samples follow each other without gaps, or each lies in
+ * the low bits of a 16-bit word. For 10, 12 and 14 bits only the depth that the SDK reports tells the two apart.
+ */
+[[nodiscard]] int sampleStep(const NominalFormat& format, const std::optional<int> reportedPixelBits) noexcept
+{
+    const bool eitherWay = format.bits > 8 && format.bits < 16;
+    if (!reportedPixelBits) return eitherWay ? 0 : format.bits;
+    const int pixelBits = *reportedPixelBits;
     const int perPixel = format.samplesPerGroup() / format.pixels;
-    if (pixelBits <= 0 || pixelBits == perPixel * format.bits) return format.bits;
-    if (format.bits > 8 && format.bits < 16 && pixelBits == perPixel * 16) return 16;
+    if (pixelBits == perPixel * format.bits) return format.bits;
+    if (eitherWay && pixelBits == perPixel * 16) return 16;
     // The applet states the significant bits of a 16-bit gray value.
     if (format.bits == 16 && perPixel == 1 && format.pixels == 1 && !format.mosaic && pixelBits > 8 && pixelBits < 16)
         return 16;
@@ -130,7 +139,7 @@ void declareChannels(GraphicsSampleComponentLayout& layout, const NominalFormat&
     for (int first = 0; first < count; ++first)
     {
         const char sample = format.samples[first];
-        if (sample == 'X' || std::strchr(format.samples, sample) != format.samples + first) continue;
+        if (std::strchr(format.samples, sample) != format.samples + first) continue;
         // Every sample that occurs again does so at equal distances.
         const auto occurrences = static_cast<int>(std::count(format.samples, format.samples + count, sample));
         GraphicsChannel channel;
@@ -260,7 +269,7 @@ void noteAnomaly(
         part.encoding = layout.format;
     }
     const auto format = nominalFormat(descriptor.pixelFormat);
-    const int step = format ? sampleStep(*format, descriptor.bitsPerPixel) : 0;
+    const int step = format ? sampleStep(*format, descriptor.reportedPixelBits) : 0;
     if (step == 0)
     {
         noteAnomaly(anomalies, Reason::UnknownFormatRaw, descriptor);
@@ -351,10 +360,17 @@ void addFrame(GraphicsFrameBuilder& builder, const FramegrabberDetail::CaptureFr
     if (layout.extent)
     {
         const auto image = builder.addImage("image", source, "Image");
-        if (descriptor.pixelFormat == Framegrabber::PixelFormat::Mono16 && descriptor.bitsPerPixel > 0
-            && descriptor.bitsPerPixel < 16)
-            image->significantBits = static_cast<std::uint8_t>(descriptor.bitsPerPixel);
+        if (descriptor.pixelFormat == Framegrabber::PixelFormat::Mono16 && descriptor.reportedPixelBits.value_or(16) < 16)
+            image->significantBits = static_cast<std::uint8_t>(*descriptor.reportedPixelBits);
+        // The fourth sample of RGBX has no meaning. It stays readable in the source, but it is no opacity.
+        if (!layout.channels.empty() && layout.channels.back().role == Role::Unknown)
+            image->channels[layout.channels.size() - 1U] = {};
         image.capture() = capture;
+        if (isChannelOrderAssumed(descriptor.fgFormat))
+        {
+            source.capture().attributes.setBoolean("framegrabber.channelOrderAssumed", true);
+            image.capture().attributes.setBoolean("framegrabber.channelOrderAssumed", true);
+        }
     }
     fillFrameMetadata(builder, descriptor);
 }
