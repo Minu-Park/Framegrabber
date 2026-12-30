@@ -395,7 +395,7 @@ void declaredFormats()
         for (const auto* const capture : {&source.descriptor.capture, &built.frame->firstImage()->descriptor.capture})
         {
             const auto* const mark = capture->attributes.find("channelOrderAssumed");
-            assert(assumed ? mark && mark->boolean : !mark);
+            assert(assumed ? mark && mark->type == GraphicsAttributeType::Boolean && mark->integer == 1 : !mark);
         }
     }
 
