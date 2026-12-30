@@ -2140,9 +2140,9 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
     // up to FG_HEIGHT, not the configured line width. Read once at capture setup;
     // an unavailable mode or unknown storage depth supplies no such layout fact.
     std::int64_t imageTriggerMode = -1;
-    const bool gatedLineRows = sdkPixelBits > 0 && rowBits % 8U == 0
-        && readIntegerParameter(FG_IMGTRIGGERMODE, imageTriggerMode)
+    const bool heightIsMaximum = readIntegerParameter(FG_IMGTRIGGERMODE, imageTriggerMode)
         && (imageTriggerMode == ASYNC_GATED || imageTriggerMode == ASYNC_GATED_MULTIFRAME);
+    const bool gatedLineRows = heightIsMaximum && sdkPixelBits > 0 && rowBits % 8U == 0;
     if (rowBytes > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
     {
         log("DMA(" + std::to_string(dmaIndex) + ") image row size exceeds the supported stride range.", true);
@@ -2354,7 +2354,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
     {
         channelPtr->thread = std::thread(
             [this, channelPtr, handle, frames, width, height, sdkFormat, pixelFormat, pixelBits,
-             reportedPixelBits, sdkPixelBits, gatedLineRows, frameBytes,
+             reportedPixelBits, sdkPixelBits, heightIsMaximum, gatedLineRows, frameBytes,
              bufferCount = activeBufferCount, managedMode, usingFixedBuffers, fixedState, fixedHooks]
             {
                 const unsigned int dmaIndex = channelPtr->index;
@@ -2626,6 +2626,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                             descriptor.reportedTransferBytes = payloadInput.transferLength;
                         descriptor.reportedWidth = width;
                         descriptor.reportedHeight = height;
+                        descriptor.heightIsMaximum = heightIsMaximum;
                         descriptor.width = imageWidth;
                         descriptor.height = imageHeight;
                         descriptor.stride = static_cast<int>(payloadStride);
@@ -2764,6 +2765,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                             descriptor.reportedTransferBytes = payloadInput.transferLength;
                         descriptor.reportedWidth = width;
                         descriptor.reportedHeight = height;
+                        descriptor.heightIsMaximum = heightIsMaximum;
                         descriptor.width = imageWidth;
                         descriptor.height = imageHeight;
                         descriptor.stride = static_cast<int>(payloadStride);

@@ -2,6 +2,8 @@
 
 - Deliver the original DMA samples and let the image refer to them. The original format identity, exact readable bytes and row layout stay as before, but no converted copy exists any more. Formats without a standard layout declare where their samples lie, such as the 42-bit color format. The order of the samples of `FG_COL32`, `FG_YUV422_8` and `FG_YCBCR422_8` is not documented; they are shown as before, and their capture information says `channelOrderAssumed`. The fourth sample of `FG_RGBX*` can be read from the original, but is not part of the image. If the SDK does not report the bits per pixel of a 10, 12 or 14-bit format, only the received bytes are kept. Samples that did not arrive are invalid instead of zero, and pixels that have no room at the end of a row are not shown.
 
+- Mark an incomplete image in its capture information (`incomplete`, `receivedBytes`, `expectedBytes`), as the other plugins do. It is still shown. A gated capture that ends early is complete.
+
 - Report accepted camera feature writes as successful even when the device quantizes the actual value or the feature is write-only; show the observed value when readable and preserve genuine SDK write errors.
 
 - Keep the full row width and actual delivered line count when a documented gated line-scan capture ends early; preserve the configured dimensions in the original source metadata.

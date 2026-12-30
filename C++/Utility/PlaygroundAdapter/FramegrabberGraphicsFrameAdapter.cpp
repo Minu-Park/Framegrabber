@@ -340,14 +340,34 @@ void fillFrameMetadata(GraphicsFrameBuilder& builder, const FramegrabberDetail::
     metadata.attributes.setInteger("framegrabber.captureSequence", static_cast<std::int64_t>(descriptor.frameSeq));
 }
 
+/**
+ * Says that bytes of the image are missing, with the attributes that the Plugin SDK defines for all plugins.
+ *
+ * An image that ends at the trigger can have fewer rows than configured. Only a row that is cut off shows that bytes of
+ * it are missing, and how many were expected is not known.
+ */
+void markIncomplete(GraphicsCaptureInfo& capture, const FramegrabberDetail::CaptureFrameDescriptor& descriptor)
+{
+    const auto received = static_cast<std::uint64_t>(descriptor.readableBytes);
+    const auto stride = static_cast<std::uint64_t>(descriptor.stride);
+    const std::uint64_t expected = stride * static_cast<std::uint64_t>(descriptor.height);
+    if (descriptor.heightIsMaximum ? received % stride == 0U : received >= expected) return;
+    capture.attributes.setBoolean("incomplete", true);
+    capture.attributes.setInteger("receivedBytes", static_cast<std::int64_t>(received), "B");
+    if (!descriptor.heightIsMaximum)
+        capture.attributes.setInteger("expectedBytes", static_cast<std::int64_t>(expected), "B");
+}
+
 using Outcome = FramegrabberGraphicsFrameAdapter::FrameBuildOutcome;
 
 /** Adds the received bytes and, if their arrangement is known, the image of them. */
 void addFrame(GraphicsFrameBuilder& builder, const FramegrabberDetail::CaptureFrameDescriptor& descriptor,
               const std::uint8_t* const bytes, FramegrabberDetail::FrameAnomalies* const anomalies)
 {
-    const auto capture = captureMetadata(descriptor);
     const auto layout = sourceLayout(descriptor, anomalies);
+    auto capture = captureMetadata(descriptor);
+    // The configured size says nothing about compressed data or a format with an unknown arrangement.
+    if (layout.extent) markIncomplete(capture, descriptor);
     const auto source = builder.addSourceComponent("dma-source", layout,
         {{bytes, descriptor.readableBytes}}, "DMA original");
     source.capture() = capture;

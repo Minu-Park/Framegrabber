@@ -155,6 +155,26 @@ private:
     std::shared_ptr<graphics_frame_detail::GraphicsFrameContentPool> m_pool = graphics_frame_detail::GraphicsFrameContentPool::create(4U);
 };
 
+/** Expects the common marks of an incomplete frame, or none of them, on the original and on its image. */
+void expectIncomplete(const GraphicsFrame& frame, const std::optional<std::int64_t> received,
+                      const std::optional<std::int64_t> expected = std::nullopt)
+{
+    const auto check = [&](const GraphicsCaptureInfo& capture) {
+        const auto* const mark = capture.attributes.find("incomplete");
+        assert((mark != nullptr) == received.has_value());
+        assert(!mark || (mark->type == GraphicsAttributeType::Boolean && mark->integer == 1));
+        const auto count = [&](const char* const name, const std::optional<std::int64_t> value) {
+            const auto* const found = capture.attributes.find(name);
+            assert((found != nullptr) == value.has_value());
+            assert(!found || (found->integer == *value && found->unit == "B"));
+        };
+        count("receivedBytes", received);
+        count("expectedBytes", expected);
+    };
+    check(frame.firstSourceComponent()->descriptor.capture);
+    for (const auto& image : frame.images()) check(image.descriptor.capture);
+}
+
 /** Same ordered bytes, two normal layout interpretations, through the actual adapter. */
 void normalGatedLineSources()
 {
@@ -186,6 +206,7 @@ void normalGatedLineSources()
         descriptor.reportedTransferBytes = input.transferLength;
         descriptor.reportedWidth = input.configuredWidth;
         descriptor.reportedHeight = input.height;
+        descriptor.heightIsMaximum = gated;
         const auto check = [&](const GraphicsFrame& frame, const std::uint8_t* originalAddress) {
             assert(frame.sourceComponents().size() == 1U);
             const auto& original = frame.firstSourceComponent()->payload;
@@ -203,6 +224,8 @@ void normalGatedLineSources()
             for (const auto sample : samples) values.push_back(double(sample));
             expectImage(frame, expectedWidth, expectedHeight, {values});
             assert(frame.firstImage()->descriptor.derivedFromSources.empty());
+            // Fewer rows than the configured maximum are a complete image, and so is a narrower region.
+            expectIncomplete(frame, std::nullopt);
         };
         const auto copied = build(descriptor, samples);
         assert(copied.outcome == BuildOutcome::Built && copied.frame && copied.copyAttempts == 1);
@@ -220,6 +243,35 @@ void normalGatedLineSources()
         check(result.value(), fixed.data());
         assert(std::all_of(fixed.data() + samples.size(), fixed.data() + fixed.size(),
                            [](std::uint8_t b) { return b == 0xEEU; }));
+    }
+}
+
+/** An incomplete transfer is shown and says so. What is not known to be missing is not reported. */
+void incompleteTransfersSayWhatIsMissing()
+{
+    const auto built = [](const FramegrabberDetail::CaptureFrameDescriptor& descriptor) {
+        auto result = build(descriptor, std::vector<std::uint8_t>(descriptor.readableBytes, 7U));
+        assert(result.outcome == BuildOutcome::Built && result.frame);
+        return std::move(*result.frame);
+    };
+    auto descriptor = mono8Descriptor(16U, 4, 4, 4);
+    descriptor.readableBytes = 16U;
+    expectIncomplete(built(descriptor), std::nullopt);
+    descriptor.readableBytes = 10U;
+    expectIncomplete(built(descriptor), 10, 16);
+
+    // The board ends the image at the trigger: a cut row is missing something, whole rows are not.
+    descriptor.heightIsMaximum = true;
+    expectIncomplete(built(descriptor), 10);
+    descriptor.readableBytes = 8U;
+    expectIncomplete(built(descriptor), std::nullopt);
+
+    // Compressed data and a format with an unknown arrangement have no expected size.
+    descriptor.heightIsMaximum = false;
+    descriptor.readableBytes = 10U;
+    for (const auto format : {Framegrabber::PixelFormat::Jpeg, Framegrabber::PixelFormat::Raw}) {
+        descriptor.pixelFormat = format;
+        expectIncomplete(built(descriptor), std::nullopt);
     }
 }
 
@@ -418,6 +470,7 @@ int main(int argc, char** argv)
 {
     normalGatedLineSources();
     if (argc == 2 && std::string(argv[1]) == "--line-gated-layout") return 0;
+    incompleteTransfersSayWhatIsMissing();
     canonicalNormalSources();
     if (argc == 2 && std::string(argv[1]) == "--canonical") return 0;
     declaredFormats();
@@ -487,9 +540,16 @@ int main(int argc, char** argv)
         const Built built = build(mono8Descriptor(3U, 2, 2, 2), {1U, 2U, 3U});
         assert(built.outcome == BuildOutcome::Built);
         expectImage(*built.frame, 2, 2, {{1, 2, 3, std::nullopt}});
+        expectIncomplete(*built.frame, 3, 4);
         // So are whole rows.
         const Built oneRow = build(mono8Descriptor(2U, 2, 3, 2), {1U, 2U});
         expectImage(*oneRow.frame, 2, 3, {{1, 2, std::nullopt, std::nullopt, std::nullopt, std::nullopt}});
+        expectIncomplete(*oneRow.frame, 2, 6);
+    }
+
+    {
+        const Built built = build(mono8Descriptor(4U, 2, 2, 2), {1U, 2U, 3U, 4U});
+        assert(built.outcome == BuildOutcome::Built);
         // No capture facts were sampled: nothing is invented.
         assert(built.frame->metadata().frameId.empty() && !built.frame->metadata().frameIndex);
         assert(built.frame->firstImage()->descriptor.capture.time.clock == GraphicsClock::None);
@@ -623,6 +683,7 @@ int main(int argc, char** argv)
         assert(published.value().firstSourceComponent()->payload.partBytes[0].data() == reserved);
         assert(published.value().firstSourceComponent()->payload.partBytes[0].size() == 6U);
         expectImage(published.value(), 2, 2, {{0x211, 0x322, 0x433, std::nullopt}});
+        expectIncomplete(published.value(), 6, 8);
         // The fixed path gives the same capture metadata as the copied path.
         const auto& capture = published.value().firstImage()->descriptor.capture;
         assert(capture.time.ticks == 4242U && capture.time.ticksPerSecond == 2000U);
@@ -661,6 +722,7 @@ int main(int argc, char** argv)
         assert(packedFrame.value().firstSourceComponent()->payload.partBytes[0].data() == packedSource.data());
         assert(packedFrame.value().firstSourceComponent()->payload.partBytes[0].size() == 9U);
         expectImage(packedFrame.value(), 4, 2, {{0x130, 0x8c, 0x333, 0xd0, 0x235, 0x1cd, 0x383, std::nullopt}});
+        expectIncomplete(packedFrame.value(), 9, 10);
 
         // Rows without room for their last pixel.
         FixedTestSource fittedSource(64U);
@@ -674,5 +736,6 @@ int main(int argc, char** argv)
         assert(fittedFrame);
         assert(fittedFrame.value().firstSourceComponent()->payload.partBytes[0].data() == fittedSource.data());
         expectImage(fittedFrame.value(), 3, 2, {{0x140, 0x90, 0x34, 0x144, 0x191, 0x74}});
+        expectIncomplete(fittedFrame.value(), std::nullopt);
     }
 }

@@ -29,6 +29,8 @@ namespace FramegrabberDetail
  * the planned layout. `reportedTransferBytes` is present only when the SDK provided the
  * transfer length; `reportedWidth` and `reportedHeight` keep configured FG_WIDTH/FG_HEIGHT
  * even when a narrower layout or a gated-line transfer changes the delivered extent.
+ * `heightIsMaximum` says that the board ends an image at the trigger, so `reportedHeight` is
+ * no promise about the number of bytes.
  * `bitsPerPixel` is the resolved source depth; `reportedPixelBits` keeps the actual
  * SDK response separate from the nominal format fallback.
  */
@@ -51,6 +53,7 @@ struct CaptureFrameDescriptor
     std::optional<std::size_t> reportedTransferBytes;
     int reportedWidth = 0;
     int reportedHeight = 0;
+    bool heightIsMaximum = false;
     std::optional<int> reportedPixelBits;
 };
 
