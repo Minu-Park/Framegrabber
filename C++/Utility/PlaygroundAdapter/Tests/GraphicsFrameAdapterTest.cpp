@@ -552,7 +552,7 @@ int main(int argc, char** argv)
         assert(built.outcome == BuildOutcome::Built);
         // No capture facts were sampled: nothing is invented.
         assert(built.frame->metadata().frameId.empty() && !built.frame->metadata().frameIndex);
-        assert(built.frame->firstImage()->descriptor.capture.time.clock == GraphicsClock::None);
+        assert(built.frame->firstImage()->descriptor.capture.time.clock == GraphicsClock::NoClock);
         assert(built.frame->firstImage()->descriptor.capture.camera.model.empty());
         assert(built.frame->firstImage()->descriptor.capture.attributes.empty());
         assert(built.frame->metadata().attributes.find("framegrabber.imageTag") == nullptr);
