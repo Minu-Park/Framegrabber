@@ -152,6 +152,8 @@ void declareChannels(GraphicsSampleComponentLayout& layout, const NominalFormat&
         position.groupStepBits = static_cast<std::uint64_t>(count / occurrences) * static_cast<std::uint64_t>(step);
         position.rowStepBits = static_cast<std::int64_t>(stride) * 8;
         position.wordBits = static_cast<std::uint8_t>(step == 16 || step == 32 ? step : 8);
+        // The applets write words with the low byte first, like the standard layouts above.
+        if (position.wordBits != 8U) position.byteOrder = GraphicsSampleByteOrder::LittleEndian;
         channel.position = position;
         layout.channels.push_back(std::move(channel));
     }
