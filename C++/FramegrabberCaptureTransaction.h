@@ -55,6 +55,8 @@ struct CaptureFrameDescriptor
     int reportedHeight = 0;
     bool heightIsMaximum = false;
     std::optional<int> reportedPixelBits;
+    /** Running board/applet version explicitly documents unused fourth sample for RGBA8/BGRA8. */
+    bool documentedZeroFourthSample = false;
 };
 
 /**

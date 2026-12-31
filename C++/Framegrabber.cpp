@@ -7,6 +7,7 @@
 
 #include "FramegrabberAcquisitionState.h"
 #include "FramegrabberAppletCatalog.h"
+#include "FramegrabberAppletOutput.h"
 #include "FramegrabberCameraGeometry.h"
 #include "FramegrabberConfigLoad.h"
 #include "FramegrabberImageLayout.h"
@@ -1410,11 +1411,12 @@ void Framegrabber::adoptBoard(Fg_Struct* handle,
     }
 
     std::string appletFileName;
-    Fg_getStringSystemInformationForFgHandle(
+    const int appletFileNameResult = Fg_getStringSystemInformationForFgHandle(
         handle,
         INFO_APPLET_FILE_NAME,
         PROP_ID_VALUE,
         appletFileName);
+    const std::string reportedAppletFileName = appletFileNameResult == FG_OK ? appletFileName : std::string{};
     if (appletFileName.empty())
     {
         appletFileName = std::filesystem::path(appletPath).filename().string();
@@ -1425,6 +1427,9 @@ void Framegrabber::adoptBoard(Fg_Struct* handle,
     const int appletId = Fg_getAppletId(handle, nullptr);
     std::string appletVersion =
         appletId >= 0 ? safeString(Fg_getAppletVersion(handle, appletId)) : "";
+    // Only the active applet's SDK metadata, not catalog/path fallbacks, can qualify this output.
+    const bool documentedZeroFourthSample = FramegrabberDetail::hasDocumentedZeroFourthSample(
+        Fg_getBoardType(board.index), std::filesystem::path(reportedAppletFileName).stem().string(), appletVersion);
     if (appletVersion.empty())
     {
         appletVersion = applet.version;
@@ -1441,6 +1446,7 @@ void Framegrabber::adoptBoard(Fg_Struct* handle,
         _appletPath = appletPath;
         _loadedAppletName = appletName;
         _loadedAppletVersion = appletVersion;
+        _documentedZeroFourthSample = documentedZeroFourthSample;
         _configurationPath = configurationPath;
         _channels.clear();
         _cxpCameras.clear();
@@ -1729,6 +1735,7 @@ bool Framegrabber::closeUnlocked(const bool notifyConnectionStatus)
         _connectedBoardName.clear();
         _loadedAppletName.clear();
         _loadedAppletVersion.clear();
+        _documentedZeroFourthSample = false;
         _channels.clear();
         droppedRetained.swap(_retainedDmaMemories);
         _cxpCameras.clear();
@@ -2000,10 +2007,12 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
 {
     Fg_Struct* handle = nullptr;
     std::size_t bufferCount = 0;
+    bool documentedZeroFourthSample = false;
     {
         std::lock_guard<std::mutex> lock(_stateMutex);
         handle = _handle;
         bufferCount = _dmaBufferCount;
+        documentedZeroFourthSample = _documentedZeroFourthSample;
     }
     if (!handle || !_isRunning.load(std::memory_order_acquire))
     {
@@ -2354,7 +2363,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
     {
         channelPtr->thread = std::thread(
             [this, channelPtr, handle, frames, width, height, sdkFormat, pixelFormat, pixelBits,
-             reportedPixelBits, sdkPixelBits, heightIsMaximum, gatedLineRows, frameBytes,
+             reportedPixelBits, sdkPixelBits, heightIsMaximum, gatedLineRows, frameBytes, documentedZeroFourthSample,
              bufferCount = activeBufferCount, managedMode, usingFixedBuffers, fixedState, fixedHooks]
             {
                 const unsigned int dmaIndex = channelPtr->index;
@@ -2634,6 +2643,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                         if (sdkPixelBits > 0) descriptor.reportedPixelBits = sdkPixelBits;
                         descriptor.fgFormat = sdkFormat;
                         descriptor.pixelFormat = pixelFormat;
+                        descriptor.documentedZeroFourthSample = documentedZeroFourthSample;
                         descriptor.dmaIndex = dmaIndex;
                         descriptor.frameSeq = frameSeq;
                         descriptor.camera = cameraFacts;
@@ -2773,6 +2783,7 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
                         if (sdkPixelBits > 0) descriptor.reportedPixelBits = sdkPixelBits;
                         descriptor.fgFormat = sdkFormat;
                         descriptor.pixelFormat = pixelFormat;
+                        descriptor.documentedZeroFourthSample = documentedZeroFourthSample;
                         descriptor.dmaIndex = dmaIndex;
                         descriptor.frameSeq = frameSeq;
                         descriptor.camera = cameraFacts;

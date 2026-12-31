@@ -67,6 +67,17 @@ matching SDK-reported bits per pixel. In particular:
   alpha. `FG_COL32` is shown as red, green, blue and alpha. The fourth
   component of `FG_RGBX*` is not part of the image; it is a channel
   without a meaning of the original component, so its numbers can be read.
+- The [IC 4C SingleArea AW001883 v02](https://docs.baslerweb.com/pdf/cxp12-ic-4c/Acq_SingleCXP12Area_fglib.pdf#page=97)
+  and [imaFlex Penta PentaLine AW001887 v02](https://ja.docs.baslerweb.com/frame-grabbers/pdf/if-cxp12-p/Acq_PentaCXP12Line_fglib.pdf#page=115)
+  tables document a generated zero fourth component for `FG_RGBA8` and
+  `FG_BGRA8`. On those exact running applets (2.5.8.0 and 1.1.3.0,
+  respectively), the adapter preserves all four bytes as vendor data,
+  declares the fourth as an unknown source-only channel and exposes
+  the RGB/BGR channels without opacity. The decision uses the actual SDK
+  board type and active applet filename/version, never a byte-value test
+  or a catalog fallback. Other/unreported applet versions retain the
+  existing semantics and need separate qualification; no blanket RGBA
+  reinterpretation is made.
 - `FG_YUV422_8` (0x4208) and `FG_YCBCR422_8` (0x0721) are distinct
   vendor codes. The applet table labels the former YCbCr422_8, but a
   designation alone does not establish byte order, color matrix or range.

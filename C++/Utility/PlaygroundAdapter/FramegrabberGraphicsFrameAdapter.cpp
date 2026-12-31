@@ -270,7 +270,12 @@ void noteAnomaly(
         part.kind = GraphicsSampleStorageKind::Encoded;
         part.encoding = layout.format;
     }
-    const auto format = nominalFormat(descriptor.pixelFormat);
+    auto format = nominalFormat(descriptor.pixelFormat);
+    const bool unusedFourthSample = descriptor.documentedZeroFourthSample
+        && ((descriptor.fgFormat == FG_RGBA8 && descriptor.pixelFormat == Framegrabber::PixelFormat::RGBA32)
+            || (descriptor.fgFormat == FG_BGRA8 && descriptor.pixelFormat == Framegrabber::PixelFormat::BGRA32));
+    if (unusedFourthSample)
+        format = NominalFormat{descriptor.fgFormat == FG_RGBA8 ? "RGBX" : "BGRX", 8};
     const int step = format ? sampleStep(*format, descriptor.reportedPixelBits) : 0;
     if (step == 0)
     {
@@ -301,7 +306,7 @@ void noteAnomaly(
     part.extent = layout.extent;
     part.raster = GraphicsRasterLayout{GraphicsSampleRowBoundary::LinePadded,
                                        static_cast<std::uint64_t>(descriptor.stride) * 8U};
-    if (const auto known = standardPhysicalLayout(descriptor))
+    if (const auto known = unusedFourthSample ? std::nullopt : standardPhysicalLayout(descriptor))
     {
         layout.standardLayoutFormat = GraphicsFormatIdentity{GraphicsFormatAuthority::Pfnc, known->code, std::nullopt, {}};
         part.byteOrder = known->byteOrder;
@@ -384,7 +389,7 @@ void addFrame(GraphicsFrameBuilder& builder, const FramegrabberDetail::CaptureFr
         const auto image = builder.addImage("image", source, "Image");
         if (descriptor.pixelFormat == Framegrabber::PixelFormat::Mono16 && descriptor.reportedPixelBits.value_or(16) < 16)
             image->significantBits = static_cast<std::uint8_t>(*descriptor.reportedPixelBits);
-        // The fourth sample of RGBX has no meaning. It stays readable in the source, but it is no opacity.
+        // An unused fourth sample stays readable in the source, but is not an opacity channel.
         if (!layout.channels.empty() && layout.channels.back().role == Role::Unknown)
             image->channels[layout.channels.size() - 1U] = {};
         image.capture() = capture;
