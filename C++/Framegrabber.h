@@ -541,6 +541,7 @@ private:
     std::string _appletPath;
     std::string _loadedAppletName;
     std::string _loadedAppletVersion;
+    bool _documentedZeroFourthSample = false;
     std::string _configurationPath;
     std::string _connectedBoardName;
     unsigned int _boardIndex = 0;

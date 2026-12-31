@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Show RGB/BGR without false transparency when the documented IC 4C SingleArea 2.5.8.0 or imaFlex Penta PentaLine 1.1.3.0 applet emits a generated zero fourth sample. Preserve the exact vendor DMA bytes and retain that sample as an unknown source-only channel. Other applet identities remain unchanged.
+
 - State the byte order of declared channels with 16 or 32 bits, as the standard formats do. The applets write the low byte first. The next GraphicsEngine refuses such a channel without a byte order.
 
 - Deliver the original DMA samples and let the image refer to them. The original format identity, exact readable bytes and row layout stay as before, but no converted copy exists any more. Formats without a standard layout declare where their samples lie, such as the 42-bit color format. The order of the samples of `FG_COL32`, `FG_YUV422_8` and `FG_YCBCR422_8` is not documented; they are shown as before, and their capture information says `channelOrderAssumed`. The fourth sample of `FG_RGBX*` can be read from the original, but is not part of the image. If the SDK does not report the bits per pixel of a 10, 12 or 14-bit format, only the received bytes are kept. Samples that did not arrive are invalid instead of zero, and pixels that have no room at the end of a row are not shown.

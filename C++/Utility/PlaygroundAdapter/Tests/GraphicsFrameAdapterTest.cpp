@@ -1,4 +1,5 @@
 #include "FramegrabberGraphicsFrameAdapter.h"
+#include "FramegrabberAppletOutput.h"
 #include "FramegrabberImageLayout.h"
 
 #include <algorithm>
@@ -402,6 +403,93 @@ void canonicalNormalSources()
         && rawOnly.partBytes[0][3] == 6U);
 }
 
+/** An exact documented applet can emit RGB with an unused fourth byte; zero alone is not evidence. */
+void documentedUnusedFourthSample()
+{
+    using FramegrabberDetail::hasDocumentedZeroFourthSample;
+    using Format = Framegrabber::PixelFormat;
+    using FramegrabberGraphicsFrameAdapter::buildFixedFrame;
+    const int area = PN_MICROENABLE6_CXP12_IC_4C;
+    const int penta = PN_MICROENABLE6_IMAFLEX_CXP12_PENTA;
+    const auto areaApplet = "Acq_SingleCXP12Area";
+    const auto lineApplet = "Acq_PentaCXP12Line";
+    assert(hasDocumentedZeroFourthSample(area, areaApplet, "2.5.8.0"));
+    assert(hasDocumentedZeroFourthSample(penta, lineApplet, "1.1.3.0"));
+    assert(!hasDocumentedZeroFourthSample(area, areaApplet, "2.5.8.1"));
+    assert(!hasDocumentedZeroFourthSample(area, areaApplet, ""));
+    assert(!hasDocumentedZeroFourthSample(area, "", "2.5.8.0"));
+    assert(!hasDocumentedZeroFourthSample(area, lineApplet, "1.1.3.0"));
+    assert(!hasDocumentedZeroFourthSample(penta, areaApplet, "2.5.8.0"));
+    assert(!hasDocumentedZeroFourthSample(PN_MICROENABLE6_CXP12_IC_2C, areaApplet, "2.5.8.0"));
+    assert(!hasDocumentedZeroFourthSample(PN_MICROENABLE6_IMAFLEX_CXP12_PENTA_10G, lineApplet, "1.1.3.0"));
+    assert(!hasDocumentedZeroFourthSample(-1, areaApplet, "2.5.8.0"));
+
+    for (const bool isArea : {false, true})
+    for (const bool isBgr : {false, true})
+    for (const bool qualified : {false, true})
+    {
+        auto desc = mono8Descriptor(12U, 2, 1, 12);
+        desc.fgFormat = isBgr ? FG_BGRA8 : FG_RGBA8;
+        desc.pixelFormat = isBgr ? Format::BGRA32 : Format::RGBA32;
+        desc.bitsPerPixel = 32;
+        desc.reportedPixelBits = 32;
+        desc.documentedZeroFourthSample = hasDocumentedZeroFourthSample(isArea ? area : penta,
+            isArea ? areaApplet : lineApplet,
+            qualified ? (isArea ? "2.5.8.0" : "1.1.3.0") : "unverified");
+        // One true-zero alpha sample and one nonzero for the unqualified control.
+        const std::vector<std::uint8_t> bytes{200, 50, 10, 0, 8, 9, 100,
+            static_cast<std::uint8_t>(qualified ? 0 : 128), 0xAA, 0xBB, 0xCC, 0xDD};
+        const auto checkFrame = [&](const GraphicsFrame& frame, const std::uint8_t* original) {
+            const auto& component = frame.firstSourceComponent()->payload;
+            const auto& layout = component.layout;
+            assert(layout.format && layout.format->authority == GraphicsFormatAuthority::Vendor
+                && layout.format->code == static_cast<std::uint32_t>(desc.fgFormat));
+            assert(component.partBytes[0].data() == original && component.partBytes[0].size() == bytes.size());
+            assert(std::equal(bytes.begin(), bytes.end(), component.partBytes[0].begin()));
+            const auto& image = frame.firstImage()->payload;
+            if (qualified)
+            {
+                assert(!layout.standardLayoutFormat && layout.channels.size() == 4U);
+                assert(layout.channels[0].role == (isBgr ? GraphicsChannelRole::Blue : GraphicsChannelRole::Red));
+                assert(layout.channels[2].role == (isBgr ? GraphicsChannelRole::Red : GraphicsChannelRole::Blue));
+                assert(layout.channels[3].role == GraphicsChannelRole::Unknown);
+                expectImage(frame, 2, 1, {{200, 8}, {50, 9}, {10, 100}});
+                assert(!image.channels[3]);
+            }
+            else
+            {
+                assert(layout.standardLayoutFormat && layout.standardLayoutFormat->code == (isBgr ? 0x02200017U : 0x02200016U));
+                expectImage(frame, 2, 1, {{200, 8}, {50, 9}, {10, 100}, {0, 128}});
+                assert(image.channels[3]);
+            }
+            const auto raw = frame.read(GraphicsChannelRef{"dma-source", 3U});
+            assert(raw.problem() == nullptr && raw.value(0, 0) == 0.0 && raw.value(1, 0) == (qualified ? 0.0 : 128.0));
+        };
+
+        const auto copied = build(desc, bytes);
+        assert(copied.outcome == BuildOutcome::Built && copied.frame && copied.copyAttempts == 1);
+        checkFrame(*copied.frame, copied.originalDestination);
+        FixedTestSource fixed(bytes.size());
+        std::copy(bytes.begin(), bytes.end(), fixed.data());
+        GraphicsFrameBuilder builder(fixed);
+        assert(buildFixedFrame(builder, desc, fixed.data(), fixed.size(), bytes.size()) == BuildOutcome::Built);
+        const auto frame = builder.publish();
+        assert(frame);
+        checkFrame(frame.value(), fixed.data());
+    }
+
+    // A qualified applet must not change the semantics of a different vendor format.
+    auto col32 = mono8Descriptor(4U, 1, 1, 4);
+    col32.pixelFormat = Format::RGBA32;
+    col32.fgFormat = FG_COL32;
+    col32.bitsPerPixel = 32;
+    col32.reportedPixelBits = 32;
+    col32.documentedZeroFourthSample = true;
+    const auto ordinary = build(col32, {200, 50, 10, 128});
+    assert(ordinary.frame && ordinary.frame->firstSourceComponent()->payload.layout.channels[3].role == GraphicsChannelRole::Alpha);
+    expectImage(*ordinary.frame, 1, 1, {{200}, {50}, {10}, {128}});
+}
+
 /** Formats that no standard code describes: the channels lie where the applet tables put them. */
 void declaredFormats()
 {
@@ -472,6 +560,7 @@ int main(int argc, char** argv)
     if (argc == 2 && std::string(argv[1]) == "--line-gated-layout") return 0;
     incompleteTransfersSayWhatIsMissing();
     canonicalNormalSources();
+    documentedUnusedFourthSample();
     if (argc == 2 && std::string(argv[1]) == "--canonical") return 0;
     declaredFormats();
     {

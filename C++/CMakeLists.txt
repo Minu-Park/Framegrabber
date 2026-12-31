@@ -56,6 +56,7 @@ add_library(Framegrabber STATIC
     Framegrabber.h
     Framegrabber.cpp
     FramegrabberAppletCatalog.h
+    FramegrabberAppletOutput.h
     FramegrabberCameraGeometry.h
     FramegrabberConnectionWatch.h
     FramegrabberStopSequence.h
