@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Keep the reported fixed-area image grid when DMA transfer bytes are missing, even if the length divides by the configured height. Publish the received samples at their original positions and report the missing extent; do not infer a smaller ROI. Documented gated frames of complete rows still use the actual line count.
+
 - Show RGB/BGR without false transparency when the documented IC 4C SingleArea 2.5.8.0 or imaFlex Penta PentaLine 1.1.3.0 applet emits a generated zero fourth sample. Preserve the exact vendor DMA bytes and retain that sample as an unknown source-only channel. Other applet identities remain unchanged.
 
 - State the byte order of declared channels with 16 or 32 bits, as the standard formats do. The applets write the low byte first. The next GraphicsEngine refuses such a channel without a byte order.

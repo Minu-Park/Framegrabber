@@ -51,14 +51,12 @@ struct PayloadLayout
  * @brief Fits the delivered transfer into a valid layout and records every fit in @p anomalies.
  *
  * With documented gated-line capture and a short transfer of complete declared-width rows,
- * retain the declared stride and width and publish the delivered line count. Otherwise
- * the established fitting path keeps its behavior: a transfer divisible by the configured height
- * is published at its delivered stride, narrowing the
- * width when the rows are padded or the ROI is narrower than configured. Any other transfer
- * (partial row, row below one pixel, unreadable length) is planned at the declared geometry: the
- * bytes that exist are kept and the rest is zero-filled. A transfer larger than the DMA buffer is
- * read only up to the buffer end. `hasData` is false only for a transfer that genuinely has zero
- * bytes or for a geometry that violates the caller's preconditions.
+ * retain the declared stride and width and publish the delivered line count. Otherwise the
+ * capture setup's independently reported width, height and stride describe the image. A byte
+ * count is not evidence of a narrower ROI: missing bytes remain missing at their original
+ * positions. A transfer larger than the DMA buffer is read only up to the buffer end.
+ * `hasData` is false only for a transfer that genuinely has zero bytes or geometry that violates
+ * the caller's preconditions.
  */
 inline PayloadLayout resolvePayloadLayout(const PayloadInput& input, FrameAnomalies& anomalies) noexcept
 {
@@ -70,7 +68,7 @@ inline PayloadLayout resolvePayloadLayout(const PayloadInput& input, FrameAnomal
     }
     const auto height = static_cast<std::size_t>(input.height);
     const std::size_t declaredStride = input.frameBytes / height;
-    if (declaredStride == 0 || declaredStride > static_cast<std::size_t>((std::numeric_limits<int>::max)())
+    if (input.frameBytes % height != 0 || declaredStride == 0 || declaredStride > static_cast<std::size_t>((std::numeric_limits<int>::max)())
         || declaredStride > (std::numeric_limits<std::size_t>::max)() / 8U)
     {
         return layout;
@@ -108,10 +106,9 @@ inline PayloadLayout resolvePayloadLayout(const PayloadInput& input, FrameAnomal
 
     layout.height = input.height;
     // Only a successful read of the documented variable-height mode establishes this
-    // interpretation. Byte length alone cannot distinguish fewer full-width lines
-    // from a narrower ROI having the configured height.
+    // interpretation. Byte length alone does not establish independently changed geometry.
     if (input.gatedLineRows && input.transferKnown && readable < input.frameBytes
-        && input.frameBytes % height == 0 && readable % declaredStride == 0)
+        && readable % declaredStride == 0)
     {
         layout.stride = declaredStride;
         layout.bytes = readable;
@@ -122,29 +119,16 @@ inline PayloadLayout resolvePayloadLayout(const PayloadInput& input, FrameAnomal
         return layout;
     }
 
-    const std::size_t wholeRowStride = readable % height == 0 ? readable / height : 0;
-    const std::size_t effectiveWidth =
-        wholeRowStride * 8U / static_cast<std::size_t>(input.pixelBits);
-    if (wholeRowStride != 0 && effectiveWidth != 0)
+    layout.stride = declaredStride;
+    layout.bytes = input.frameBytes;
+    layout.width = input.configuredWidth;
+    if (readable < layout.bytes)
     {
-        layout.stride = wholeRowStride;
-        layout.bytes = readable;
-        layout.width = static_cast<int>((std::min)(
-            static_cast<std::size_t>(input.configuredWidth), effectiveWidth));
-        if (layout.width < input.configuredWidth)
-        {
-            note(FrameAnomalyReason::GeometryNarrowed, layout.bytes, readable, layout.stride,
-                 layout.width);
-        }
-    }
-    else
-    {
-        layout.stride = declaredStride;
-        layout.bytes = input.frameBytes;
-        layout.width = input.configuredWidth;
-        note(readable % height != 0 ? FrameAnomalyReason::PartialRowLength
-                                    : FrameAnomalyReason::RowSmallerThanPixel,
-             layout.bytes, readable, layout.stride, layout.width);
+        const auto pixelBytes = (static_cast<std::size_t>(input.pixelBits) + 7U) / 8U;
+        if (readable < pixelBytes)
+            note(FrameAnomalyReason::RowSmallerThanPixel, layout.bytes, readable, layout.stride, layout.width);
+        else if (readable % declaredStride != 0)
+            note(FrameAnomalyReason::PartialRowLength, layout.bytes, readable, layout.stride, layout.width);
         note(FrameAnomalyReason::ShortTransfer, layout.bytes, readable, layout.stride, layout.width);
     }
     layout.readable = readable;

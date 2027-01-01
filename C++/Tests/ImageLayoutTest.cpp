@@ -43,15 +43,16 @@ PayloadInput input(const std::size_t transfer, const int height, const int bits,
 
 void normalGatedLineLayouts()
 {
-    // The very same payload length can be four narrow rows or two full-width lines.
+    // The same byte count does not prove a narrower area; only a known gate permits fewer full rows.
     auto capture = input(8, 4, 8, 4, 16);
     FrameAnomalies ordinary;
-    const auto narrow = resolvePayloadLayout(capture, ordinary);
-    expect(narrow.hasData && narrow.width == 2 && narrow.height == 4
-               && narrow.stride == 2 && narrow.bytes == 8 && narrow.readable == 8,
-           "without a known gated mode, preserve the established narrowed ROI layout");
-    expect(ordinary.countOf(FrameAnomalyReason::GeometryNarrowed) == 1,
-           "the existing narrower ROI still records its fit");
+    const auto fixedArea = resolvePayloadLayout(capture, ordinary);
+    expect(fixedArea.hasData && fixedArea.width == 4 && fixedArea.height == 4
+               && fixedArea.stride == 4 && fixedArea.bytes == 16 && fixedArea.readable == 8,
+           "without a known gated mode, keep the reported fixed-area geometry");
+    expect(ordinary.countOf(FrameAnomalyReason::ShortTransfer) == 1
+               && ordinary.countOf(FrameAnomalyReason::GeometryNarrowed) == 0,
+           "a short transfer is not evidence of a narrowed ROI");
 
     capture.gatedLineRows = true;
     FrameAnomalies gated;
@@ -96,28 +97,37 @@ int main(int argc, char** argv)
     }
     {
         FrameAnomalies anomalies;
-        const auto layout = resolvePayloadLayout(input(15, 3, 10, 4, 16), anomalies);
+        const auto layout = resolvePayloadLayout(input(15, 3, 10, 4, 15), anomalies);
         expect(layout.hasData && layout.bytes == 15 && layout.stride == 5 && layout.width == 4,
             "packed 10-bit layout derives four pixels");
     }
     {
         FrameAnomalies anomalies;
         const auto layout = resolvePayloadLayout(input(12, 2, 8, 8, 16), anomalies);
-        expect(layout.hasData && layout.stride == 6 && layout.width == 6,
-            "padded rows publish the delivered ROI width");
-        expect(anomalies.countOf(FrameAnomalyReason::GeometryNarrowed) == 1,
-            "a narrowed ROI is counted");
+        expect(layout.hasData && layout.stride == 8 && layout.width == 8
+                   && layout.bytes == 16 && layout.readable == 12,
+            "evenly divisible short transfers retain the configured ROI");
+        expect(anomalies.countOf(FrameAnomalyReason::ShortTransfer) == 1
+                   && anomalies.countOf(FrameAnomalyReason::PartialRowLength) == 1,
+            "the actual declared row is incomplete");
+    }
+    {
+        FrameAnomalies anomalies;
+        const auto layout = resolvePayloadLayout(input(12, 2, 8, 6, 12), anomalies);
+        expect(layout.hasData && layout.stride == 6 && layout.width == 6
+                   && layout.bytes == 12 && layout.readable == 12 && anomalies.total() == 0,
+            "a smaller ROI actually read at capture setup is complete");
     }
     {
         // A row smaller than one pixel used to be refused; it is planned at the declared size.
         FrameAnomalies anomalies;
-        const auto layout = resolvePayloadLayout(input(3, 3, 16, 4, 24), anomalies);
+        const auto layout = resolvePayloadLayout(input(1, 3, 16, 4, 24), anomalies);
         expect(layout.hasData && layout.bytes == 24 && layout.stride == 8 && layout.width == 4
-                   && layout.readable == 3,
-            "a row below one pixel is planned at the declared geometry");
+                   && layout.readable == 1,
+            "a received prefix below one pixel is planned at the declared geometry");
         expect(anomalies.countOf(FrameAnomalyReason::RowSmallerThanPixel) == 1
                    && anomalies.countOf(FrameAnomalyReason::ShortTransfer) == 1,
-            "a row below one pixel is counted as a short transfer");
+            "a received prefix below one pixel is counted as a short transfer");
     }
     {
         // A partial row used to be refused; the bytes that exist are kept and the rest is zero.
@@ -132,7 +142,7 @@ int main(int argc, char** argv)
     {
         // A transfer larger than the DMA buffer is read only up to the buffer end.
         FrameAnomalies anomalies;
-        const auto layout = resolvePayloadLayout(input(9, 3, 8, 4, 8), anomalies);
+        const auto layout = resolvePayloadLayout(input(9, 2, 8, 4, 8), anomalies);
         expect(layout.hasData && layout.bytes == 8 && layout.readable == 8 && layout.width == 4,
             "an oversized transfer is clamped to the buffer");
         expect(anomalies.countOf(FrameAnomalyReason::TransferExceedsBuffer) == 1,

@@ -28,7 +28,7 @@ namespace FramegrabberDetail
  * `readableBytes` is the addressable source extent used by the copy gate, not the size of
  * the planned layout. `reportedTransferBytes` is present only when the SDK provided the
  * transfer length; `reportedWidth` and `reportedHeight` keep configured FG_WIDTH/FG_HEIGHT
- * even when a narrower layout or a gated-line transfer changes the delivered extent.
+ * even when a documented gated-line transfer changes the delivered extent.
  * `heightIsMaximum` says that the board ends an image at the trigger, so `reportedHeight` is
  * no promise about the number of bytes.
  * `bitsPerPixel` is the resolved source depth; `reportedPixelBits` keeps the actual
