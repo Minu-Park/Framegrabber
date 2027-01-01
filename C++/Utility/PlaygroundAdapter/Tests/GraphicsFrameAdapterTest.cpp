@@ -176,30 +176,48 @@ void expectIncomplete(const GraphicsFrame& frame, const std::optional<std::int64
     for (const auto& image : frame.images()) check(image.descriptor.capture);
 }
 
-/** Same ordered bytes, two normal layout interpretations, through the actual adapter. */
+/** Complete and incomplete DMA transfers retain the independently reported grid. */
 void normalGatedLineSources()
 {
     using FramegrabberGraphicsFrameAdapter::buildFixedFrame;
-    const std::vector<std::uint8_t> samples{1U, 2U, 3U, 4U, 11U, 12U, 13U, 14U};
-    for (const bool gated : {false, true})
+    struct Scenario
     {
+        bool gated;
+        int width;
+        std::size_t received;
+        int expectedHeight;
+        bool incomplete;
+    };
+    const std::vector<std::uint8_t> inputBytes{1U, 0U, 3U, 4U, 11U, 12U, 13U, 14U,
+                                               21U, 22U, 23U, 24U, 31U, 32U, 33U, 34U};
+    for (const auto scenario : {Scenario{false, 4, 16U, 4, false}, // full fixed area
+                                Scenario{false, 4, 8U, 4, true},   // divisible short transfer
+                                Scenario{false, 4, 10U, 4, true},  // partial row
+                                Scenario{true, 4, 8U, 2, false},   // complete gated rows
+                                Scenario{true, 4, 10U, 4, true},   // incomplete gated row
+                                Scenario{true, 6, 8U, 4, true},    // gated short divisible by height, not stride
+                                Scenario{false, 2, 8U, 4, false}}) // confirmed smaller ROI at capture start
+    {
+        const auto samples = std::vector<std::uint8_t>(inputBytes.begin(), inputBytes.begin() + scenario.received);
         FramegrabberDetail::PayloadInput input;
         input.transferKnown = true;
         input.transferLength = samples.size();
         input.height = 4;
         input.pixelBits = 8;
-        input.configuredWidth = 4;
-        input.frameBytes = 16U;
+        input.configuredWidth = scenario.width;
+        input.frameBytes = static_cast<std::size_t>(input.configuredWidth * input.height);
         input.sourceFormat = FG_GRAY;
-        input.gatedLineRows = gated;
+        input.gatedLineRows = scenario.gated;
         FramegrabberDetail::FrameAnomalies layoutAnomalies;
         const auto layout = FramegrabberDetail::resolvePayloadLayout(input, layoutAnomalies);
-        const int expectedWidth = gated ? 4 : 2;
-        const int expectedHeight = gated ? 2 : 4;
+        const int expectedWidth = scenario.width;
+        const int expectedHeight = scenario.expectedHeight;
+        const auto planned = static_cast<std::size_t>(expectedWidth * expectedHeight);
         assert(layout.hasData && layout.width == expectedWidth && layout.height == expectedHeight
             && layout.stride == static_cast<std::size_t>(expectedWidth)
-            && layout.bytes == samples.size() && layout.readable == samples.size());
-        assert(layoutAnomalies.total() == (gated ? 0U : 1U));
+            && layout.bytes == planned && layout.readable == samples.size());
+        assert(layoutAnomalies.countOf(Anomaly::ShortTransfer) == (scenario.incomplete ? 1U : 0U));
+        assert(layoutAnomalies.countOf(Anomaly::GeometryNarrowed) == 0U);
 
         auto descriptor = mono8Descriptor(layout.bytes, layout.width, layout.height,
                                          static_cast<int>(layout.stride));
@@ -207,7 +225,7 @@ void normalGatedLineSources()
         descriptor.reportedTransferBytes = input.transferLength;
         descriptor.reportedWidth = input.configuredWidth;
         descriptor.reportedHeight = input.height;
-        descriptor.heightIsMaximum = gated;
+        descriptor.heightIsMaximum = scenario.gated;
         const auto check = [&](const GraphicsFrame& frame, const std::uint8_t* originalAddress) {
             assert(frame.sourceComponents().size() == 1U);
             const auto& original = frame.firstSourceComponent()->payload;
@@ -216,17 +234,20 @@ void normalGatedLineSources()
                 && original.layout.extent->height == static_cast<std::uint64_t>(expectedHeight));
             assert(part.extent && part.extent->width == static_cast<std::uint64_t>(expectedWidth)
                 && part.extent->height == static_cast<std::uint64_t>(expectedHeight));
-            assert(part.source.reportedWidth == 4U && part.source.reportedHeight == 4U);
+            assert(part.source.reportedWidth == static_cast<std::uint64_t>(scenario.width)
+                && part.source.reportedHeight == 4U);
             assert(part.rowStartBit(1U) == static_cast<std::uint64_t>(expectedWidth) * 8U);
             assert(original.partBytes[0].data() == originalAddress
                 && original.partBytes[0].size() == samples.size()
                 && std::equal(samples.begin(), samples.end(), original.partBytes[0].begin()));
             Values values;
             for (const auto sample : samples) values.push_back(double(sample));
+            values.resize(planned); // missing samples are null, while the reported zero remains valid
             expectImage(frame, expectedWidth, expectedHeight, {values});
             assert(frame.firstImage()->descriptor.derivedFromSources.empty());
-            // Fewer rows than the configured maximum are a complete image, and so is a narrower region.
-            expectIncomplete(frame, std::nullopt);
+            if (!scenario.incomplete) expectIncomplete(frame, std::nullopt);
+            else if (scenario.gated) expectIncomplete(frame, static_cast<std::int64_t>(samples.size()));
+            else expectIncomplete(frame, static_cast<std::int64_t>(samples.size()), static_cast<std::int64_t>(planned));
         };
         const auto copied = build(descriptor, samples);
         assert(copied.outcome == BuildOutcome::Built && copied.frame && copied.copyAttempts == 1);

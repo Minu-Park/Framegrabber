@@ -26,11 +26,11 @@ enum class FrameAnomalyReason : std::uint8_t
     TransferExceedsBuffer,
     /** Fewer bytes arrived than the planned image holds; the rest is missing. */
     ShortTransfer,
-    /** The transfer length is not a whole number of rows; the declared geometry was used. */
+    /** The transfer length cuts a declared row short; the declared geometry was used. */
     PartialRowLength,
-    /** A delivered row is smaller than one pixel; the declared geometry was used. */
+    /** The received prefix is smaller than one pixel; the declared geometry was used. */
     RowSmallerThanPixel,
-    /** Rows are padded or narrower than configured; the delivered width was published. */
+    /** Reserved diagnostic for previously inferred narrow geometry; never inferred from transfer length. */
     GeometryNarrowed,
     /** No supported typed image fits; the original readable source component is published without an image. */
     UnknownFormatRaw,

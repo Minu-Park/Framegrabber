@@ -2148,6 +2148,8 @@ void Framegrabber::startChannel(const unsigned int dmaIndex, const std::size_t f
     // FG_IMGTRIGGERMODE's documented gated-line modes vary the image height
     // up to FG_HEIGHT, not the configured line width. Read once at capture setup;
     // an unavailable mode or unknown storage depth supplies no such layout fact.
+    // Fg_getParameterEx reports transfer bytes, not per-image width or height. A smaller ROI
+    // must be read from FG_WIDTH/FG_HEIGHT at capture setup, not guessed from that byte count.
     std::int64_t imageTriggerMode = -1;
     const bool heightIsMaximum = readIntegerParameter(FG_IMGTRIGGERMODE, imageTriggerMode)
         && (imageTriggerMode == ASYNC_GATED || imageTriggerMode == ASYNC_GATED_MULTIFRAME);
